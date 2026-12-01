@@ -17,6 +17,8 @@ import {RecoveryPermissions} from "@drax/recovery-back";
 
 import {BasePermissions} from "../modules/base/permissions/BasePermissions.js";
 import {NotificationPermissions} from "../modules/base/permissions/NotificationPermissions.js";
+import {IdentityValidationPermissions} from "../modules/bio/permissions/IdentityValidationPermissions.js";
+import {ValidationAttemptPermissions} from "../modules/bio/permissions/ValidationAttemptPermissions.js";
 
 
 function InitializePermissions() {
@@ -44,6 +46,8 @@ function InitializePermissions() {
         //Local modules permissions
         ...Object.values(BasePermissions),
         ...Object.values(NotificationPermissions),
+        IdentityValidationPermissions.View,
+        ValidationAttemptPermissions.View,
 
     ]
 

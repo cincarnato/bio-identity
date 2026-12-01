@@ -21,6 +21,8 @@ import {RecoveryFastifyRoutes} from "@drax/recovery-back";
 import {GoogleFastifyRoutes} from "../modules/google/routes/GoogleRoutes.js"
 import {HealthRoutes} from "../modules/base/routes/HealthRoutes.js"
 import {NotificationFastifyRoutes} from "../modules/base/routes/NotificationRoutes.js"
+import {IdentityValidationFastifyRoutes} from "../modules/bio/routes/IdentityValidationRoutes.js"
+import {ValidationAttemptFastifyRoutes} from "../modules/bio/routes/ValidationAttemptRoutes.js"
 
 function FastifyServerFactory(rootDir:string) {
     const server = new FastifyServer(rootDir);
@@ -57,6 +59,8 @@ function FastifyServerFactory(rootDir:string) {
     server.fastifyRegister(GoogleFastifyRoutes)
     server.fastifyRegister(HealthRoutes)
     server.fastifyRegister(NotificationFastifyRoutes)
+    server.fastifyRegister(IdentityValidationFastifyRoutes)
+    server.fastifyRegister(ValidationAttemptFastifyRoutes)
 
 
 
