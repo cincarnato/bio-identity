@@ -243,7 +243,12 @@ describe('login and logout with real Drax authentication', () => {
 
   it('flag false ignores opt-in and discards even an extended login response', async () => {
     vi.stubEnv('VITE_DRAX_REMEMBER_ME_ENABLED', 'false')
-    network.mockResolvedValueOnce(refreshed()).mockResolvedValueOnce(json(profile))
+    network.mockImplementation(async (url) => {
+      if (url === '/api/auth/login') return refreshed()
+      if (url === '/api/auth/logout') return json({success: true})
+      if (url === '/api/auth/me') return json(profile)
+      throw new Error('Unexpected network request')
+    })
     await useAuth().login('test-user', 'synthetic-password', true)
 
     const loginCalls = callsTo('/api/auth/login')
@@ -256,7 +261,11 @@ describe('login and logout with real Drax authentication', () => {
     expect(persisted.refreshToken === null && persisted.refreshExpiresAt === null).toBe(true)
     expect(useAuth().isAuthenticated()).toBe(true)
     expect(callsTo('/api/auth/refresh').length).toBe(0)
-    expect(network.mock.calls.length).toBe(2)
+    const revocations = callsTo('/api/auth/logout')
+    expect(revocations).toHaveLength(1)
+    expect(JSON.parse(String(revocations[0]?.[1]?.body))).toEqual({refreshToken: 'synthetic-rotated'})
+    expect(authorization(revocations[0]?.[1])).toBeNull()
+    expect(network.mock.calls.length).toBe(3)
   })
 
   it.each([false, true])('logout clears immediately and attempts revocation even when offline=%s', async (offline) => {

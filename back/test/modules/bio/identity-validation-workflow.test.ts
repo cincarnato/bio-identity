@@ -1,0 +1,316 @@
+import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import Fastify from 'fastify';
+import {Rbac, TenantModel, TenantPermissions} from '@drax/identity-back';
+import {LoadCommonConfigFromEnv} from '@drax/common-back';
+import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {IdentityValidationModel} from '../../../src/modules/bio/models/IdentityValidationModel.js';
+import {ValidationAttemptModel} from '../../../src/modules/bio/models/ValidationAttemptModel.js';
+import {RenaperProvider, RenaperError} from '../../../src/modules/bio/provider/RenaperProvider.js';
+import IdentityValidationMongoRepository from '../../../src/modules/bio/repository/mongo/IdentityValidationMongoRepository.js';
+import {IdentityValidationService} from '../../../src/modules/bio/services/IdentityValidationService.js';
+import {IdentityValidationWebhookService, signWebhook} from '../../../src/modules/bio/services/IdentityValidationWebhookService.js';
+import ValidationAttemptServiceFactory from '../../../src/modules/bio/factory/services/ValidationAttemptServiceFactory.js';
+import {BioIntegrationRoutes} from '../../../src/modules/bio/routes/BioIntegrationRoutes.js';
+import {BioBackofficeRoutes} from '../../../src/modules/bio/routes/BioBackofficeRoutes.js';
+import IdentityValidationPermissions from '../../../src/modules/bio/permissions/IdentityValidationPermissions.js';
+import ValidationAttemptPermissions from '../../../src/modules/bio/permissions/ValidationAttemptPermissions.js';
+import {publicIPv4, webhookUrl} from '../../../src/modules/bio/webhook/WebhookUrl.js';
+import MongoInMemory from '../../setup/MongoInMemory.js';
+
+const photo = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCQkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAACAAIDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAVAQEBAAAAAAAAAAAAAAAAAAAHCf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ADoDFU3/2Q==';
+const input = {documentNumber: '00010023', idTramite: '000300403', gender: 'F' as const,
+    birthDate: '1980-01-02', name: 'Prueba', lastName: 'Facial', foto: photo};
+const path = '/api/identity-validations';
+const publicPath = '/api/public/identity-validations';
+const pending = <T>() => {
+    let resolve: (value: T) => void;
+    const promise = new Promise<T>(done => {resolve = done;});
+    return {promise, resolve};
+};
+
+describe('Bio validation workflow', () => {
+    const db = new MongoInMemory();
+    const server = Fastify();
+    const repository = new IdentityValidationMongoRepository();
+    let photoDir: string;
+    let tenant: string;
+    let other: string;
+    let disabled: string;
+    let signingRef: string;
+    let permissions: string[];
+
+    function scoped(clock = new Date()) {
+        let now = clock.getTime();
+        const service = () => new IdentityValidationService(repository, () => new RenaperProvider(), () => new Date(now));
+        return {service, advance: (seconds: number) => {now += seconds * 1000;}, clock: () => new Date(now)};
+    }
+
+    beforeAll(async () => {
+        photoDir = await mkdtemp(join(tmpdir(), 'bio-photos-'));
+        vi.stubEnv('DRAX_DB_ENGINE', 'mongo');
+        vi.stubEnv('BIO_DATA_KEY', 'f1'.repeat(32));
+        vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', photoDir);
+        vi.stubEnv('RENAPER_USERNAME', 'mock');
+        vi.stubEnv('RENAPER_PASSWORD', 'mock-secret');
+        vi.stubEnv('RENAPER_AUTH_URL', 'https://renaper.example.test/token');
+        vi.stubEnv('RENAPER_FACIAL_VALIDATION_URL', 'https://renaper.example.test/photo');
+        LoadCommonConfigFromEnv();
+        await db.connect();
+        await Promise.all([IdentityValidationModel.init(), ValidationAttemptModel.init()]);
+        const enabled = {enabled: true, publicValidationEnabled: true, retryIntervalSeconds: 2, retryTimeoutSeconds: 120};
+        const [a, b, c] = await TenantModel.create([
+            {name: 'Activo', custom: {preserve: true, identityValidation: enabled}},
+            {name: 'Privado', custom: {identityValidation: {...enabled, publicValidationEnabled: false}}},
+            {name: 'Deshabilitado'},
+        ]);
+        [tenant, other, disabled] = [a, b, c].map(item => item._id.toString());
+        signingRef = 'BIO_WEBHOOK_SECRET_' + tenant.toUpperCase();
+        vi.stubEnv(signingRef, 'a-mocked-webhook-secret-for-testing');
+        await TenantModel.updateOne({_id: tenant}, {$set: {
+            'custom.identityValidation.webhookUrl': 'https://receiver.company.org/bio',
+            'custom.identityValidation.webhookSecretRef': signingRef,
+            'custom.identityValidation.webhookRetryIntervalSeconds': 1,
+            'custom.identityValidation.webhookRetryTimeoutSeconds': 30,
+        }});
+        permissions = [...Object.values(IdentityValidationPermissions), ValidationAttemptPermissions.View, ...Object.values(TenantPermissions)];
+        server.setValidatorCompiler(() => () => true);
+        server.addHook('onRequest', async request => {
+            const tenantId = request.headers['x-test-tenant']?.toString();
+            const role = {_id: 'role', name: 'role', readonly: true, permissions};
+            request.rbac = tenantId ? new Rbac({id: 'u', username: 'mock', roleId: role._id, tenantId}, role) : new Rbac(null, null);
+        });
+        await server.register(BioIntegrationRoutes);
+        await server.register(BioBackofficeRoutes);
+        await server.ready();
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+    afterAll(async () => {
+        await server.close();
+        await db.dropAndClose();
+        if (photoDir) await rm(photoDir, {recursive: true, force: true});
+        vi.unstubAllEnvs();
+    });
+
+    it('returns 200 for a negative result without fabricating a score and restricts polling and verification', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: false});
+        const headers = {'x-test-tenant': tenant};
+        const submission = await server.inject({method: 'POST', url: path, payload: input, headers});
+        expect(submission.statusCode, submission.body).toBe(200);
+        const result = submission.json();
+        expect(result).toMatchObject({status: 'COMPLETED', result: {valid: false}});
+        expect(result.result).not.toHaveProperty('score');
+        expect(provider).toHaveBeenCalledOnce();
+        const poll = submission.headers.location.toString();
+        expect((await server.inject({url: poll, headers})).json()).toEqual(result);
+        expect((await server.inject({url: poll, headers: {'x-test-tenant': other}})).statusCode).toBe(404);
+        const verify = path + '/' + result.transactionId + '/verify';
+        expect((await server.inject({method: 'POST', url: verify, headers, payload: {documentNumber: input.documentNumber}})).statusCode).toBe(200);
+        expect((await server.inject({method: 'POST', url: verify, headers, payload: {documentNumber: '999'}})).statusCode).toBe(404);
+
+        const stored = await IdentityValidationModel.findOne({transactionId: result.transactionId}).lean().orFail();
+        expect(stored.tenant.toString()).toBe(tenant);
+        expect(stored.input).toBeUndefined();
+        expect(stored.protectedInput).not.toContain(input.documentNumber);
+        expect(await readFile(join(photoDir, stored.photoRef))).not.toEqual(Buffer.from(photo, 'base64'));
+        const search = await server.inject({
+            method: 'POST', url: '/api/bio/backoffice/validations/search', headers, payload: {documentNumber: input.documentNumber},
+        });
+        expect(search.statusCode, search.body).toBe(200);
+        expect(search.json().items[0].documentNumber).toBe(input.documentNumber);
+        expect(search.json().items[0]).not.toHaveProperty('photoRef');
+        const metrics = await server.inject({url: '/api/bio/backoffice/validations/metrics', headers});
+        expect(metrics.json()).toMatchObject({byStatus: {COMPLETED: 1}, technicalSuccessRate: 1});
+        const attempts = '/api/bio/backoffice/validations/' + stored._id + '/attempts';
+        expect((await server.inject({url: attempts, headers})).json().items[0].status).toBe('SUCCESS');
+        expect((await server.inject({url: attempts, headers: {'x-test-tenant': other}})).statusCode).toBe(404);
+    });
+
+    it('returns 202 for a pending retry and requires an additional capability for public polling', async () => {
+        vi.spyOn(RenaperProvider.prototype, 'validateFacial')
+            .mockRejectedValue(new RenaperError('authenticate', 'TIMEOUT', 'falló la conexión', true));
+        const candidates = await server.inject({url: publicPath + '/tenants'});
+        expect(candidates.json()).toEqual([{_id: tenant, name: 'Activo'}]);
+        const submission = await server.inject({method: 'POST', url: publicPath, payload: {tenantId: tenant, input, privacyAccepted: true}});
+        expect(submission.statusCode, submission.body).toBe(202);
+        const response = submission.json();
+        expect(response.status).toBe('PENDING');
+        const url = publicPath + '/' + response.transactionId;
+        expect((await server.inject({url})).statusCode).toBe(404);
+        expect((await server.inject({url, headers: {'x-validation-token': response.consultationToken}})).json())
+            .toEqual({status: 'PENDING', transactionId: response.transactionId});
+        expect((await server.inject({method: 'POST', url: publicPath, payload: {tenantId: other, input, privacyAccepted: true}})).statusCode).toBe(403);
+        expect((await server.inject({method: 'POST', url: publicPath, payload: {tenantId: tenant, input, privacyAccepted: false}})).statusCode).toBe(400);
+        expect((await server.inject({method: 'POST', url: path, headers: {'x-test-tenant': disabled}, payload: input})).statusCode).toBe(403);
+        expect((await server.inject({method: 'POST', url: path, headers: {'x-test-tenant': tenant}, payload: {...input, foto: 'AAAA'}})).statusCode).toBe(400);
+        expect((await server.inject({method: 'POST', url: path, headers: {'x-test-tenant': tenant}, payload: {...input, tenant: other}})).statusCode).toBe(400);
+    });
+
+    it('survives a service restart, respects Retry-After and lets only one worker acquire a due retry', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial')
+            .mockRejectedValueOnce(new RenaperError('authenticate', 'TIMEOUT', 'falló la conexión', true))
+            .mockRejectedValueOnce(new RenaperError('validateFacial', 'HTTP_ERROR', 'HTTP 429', true, 429, 6000))
+            .mockResolvedValueOnce({valid: true, score: 98});
+        const timeline = scoped();
+        const initial = await timeline.service().submit(tenant, 'API', input);
+        const scope = {tenant, transactionId: initial.transactionId};
+        expect(initial.attemptCount).toBe(1);
+        timeline.advance(2);
+        await Promise.all([timeline.service().process(scope), timeline.service().process(scope)]);
+        timeline.advance(5);
+        await timeline.service().process(scope);
+        expect(provider).toHaveBeenCalledTimes(2);
+        timeline.advance(1);
+        await Promise.all([timeline.service().process(scope), timeline.service().process(scope)]);
+        const final = await timeline.service().findTransaction(scope);
+        expect(final).toMatchObject({status: 'COMPLETED', attemptCount: 3, result: {valid: true, score: 98}});
+        expect(await ValidationAttemptModel.find({identityValidation: final._id}).sort('attemptNumber').lean())
+            .toMatchObject([{stage: 'AUTHENTICATE', status: 'RETRYABLE_ERROR'}, {stage: 'VALIDATE_FACIAL', httpStatus: 429}, {status: 'SUCCESS'}]);
+    });
+
+    it('recovers an interrupted audit write without redoing a validation with a committed outcome', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: true, score: 80});
+        vi.spyOn(ValidationAttemptServiceFactory.instance, 'finish').mockRejectedValueOnce(new Error('database paused'));
+        const timeline = scoped();
+        const created = await timeline.service().submit(tenant, 'API', input);
+        expect(created).toMatchObject({status: 'COMPLETED', attemptCompletion: {attemptNumber: 1}});
+        const scope = {tenant, transactionId: created.transactionId};
+        await timeline.service().settlePendingAttempt(scope);
+        expect((await timeline.service().findTransaction(scope)).attemptCompletion).toBeUndefined();
+        expect(await ValidationAttemptModel.findOne({identityValidation: created._id}).lean()).toMatchObject({status: 'SUCCESS'});
+        expect(provider).toHaveBeenCalledOnce();
+    });
+
+    it('returns 202 while an immediate attempt is running and supports public polling to a result', async () => {
+        const result = pending<{valid: boolean; score: number}>();
+        const entered = pending<void>();
+        vi.stubEnv('BIO_HTTP_BUDGET_MS', '80');
+        vi.spyOn(RenaperProvider.prototype, 'validateFacial')
+            .mockImplementationOnce(() => {entered.resolve(); return result.promise;});
+        try {
+            const pendingRequest = server.inject({method: 'POST', url: publicPath, payload: {tenantId: tenant, input, privacyAccepted: true}});
+            await entered.promise;
+            const response = await pendingRequest;
+            expect(response.statusCode).toBe(202);
+            const body = response.json();
+            expect(body.status).toBe('PROCESSING');
+            result.resolve({valid: true, score: 91});
+            const url = publicPath + '/' + body.transactionId;
+            await vi.waitFor(async () => {
+                const poll = await server.inject({url, headers: {'x-validation-token': body.consultationToken}});
+                expect(poll.json()).toEqual({transactionId: body.transactionId, status: 'COMPLETED', valid: true});
+            });
+        } finally {
+            result.resolve({valid: true, score: 91});
+            delete process.env.BIO_HTTP_BUDGET_MS;
+        }
+    });
+
+    it('recovers an expired lease and rejects a result from the previous worker', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial')
+            .mockRejectedValueOnce(new RenaperError('authenticate', 'HTTP_ERROR', 'HTTP 503', true));
+        const timeline = scoped();
+        const created = await timeline.service().submit(tenant, 'API', input);
+        const scope = {tenant, transactionId: created.transactionId};
+        timeline.advance(2);
+        const oldProvider = pending<{valid: boolean}>();
+        const entered = pending<void>();
+        provider.mockImplementationOnce(() => {entered.resolve(); return oldProvider.promise;})
+            .mockResolvedValueOnce({valid: false});
+        const oldWorker = timeline.service().process(scope);
+        await entered.promise;
+        timeline.advance(60);
+        await timeline.service().process(scope);
+        oldProvider.resolve({valid: true});
+        await oldWorker;
+        const final = await timeline.service().findTransaction(scope);
+        expect(final).toMatchObject({status: 'COMPLETED', result: {valid: false}, attemptCount: 3});
+        expect(await ValidationAttemptModel.find({identityValidation: final._id}).sort('attemptNumber').lean())
+            .toMatchObject([{status: 'RETRYABLE_ERROR'}, {status: 'RETRYABLE_ERROR', errorCode: 'INTERRUPTED'}, {status: 'SUCCESS'}]);
+    });
+
+    it('expires pending jobs even while their tenant is disabled, and persists permanent errors', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial')
+            .mockRejectedValueOnce(new RenaperError('validateFacial', 'BAD_INPUT', 'HTTP 422', false, 422))
+            .mockRejectedValueOnce(new RenaperError('validateFacial', 'HTTP_ERROR', 'HTTP 503', true));
+        const timeline = scoped();
+        const service = timeline.service();
+        expect((await service.submit(other, 'API', input)).status).toBe('FAILED');
+        const created = await service.submit(other, 'API', input);
+        const scope = {tenant: other, transactionId: created.transactionId};
+        await TenantModel.updateOne({_id: other}, {$set: {'custom.identityValidation.enabled': false}});
+        try {
+            timeline.advance(30);
+            await service.process(scope);
+            expect((await service.findTransaction(scope)).status).toBe('PENDING');
+            timeline.advance(100);
+            await service.process(scope);
+            expect((await service.findTransaction(scope)).status).toBe('EXPIRED');
+            expect(provider).toHaveBeenCalledTimes(2);
+        } finally {
+            await TenantModel.updateOne({_id: other}, {$set: {'custom.identityValidation.enabled': true}});
+        }
+    });
+
+    it('signs and retries webhooks independently and reuses the event ID under concurrency', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: true});
+        const timeline = scoped();
+        const created = await timeline.service().submit(tenant, 'WEB', input);
+        expect(created.webhookStatus).toBe('PENDING');
+        const scope = {tenant, transactionId: created.transactionId};
+        const receiver = vi.fn<typeof import('../../../src/modules/bio/services/IdentityValidationWebhookService.js').deliverWebhook>()
+            .mockResolvedValueOnce({status: 503}).mockResolvedValueOnce({status: 204});
+        const worker = new IdentityValidationWebhookService(repository, receiver, timeline.clock);
+        await Promise.all([worker.process(scope), worker.process(scope)]);
+        expect(receiver).toHaveBeenCalledOnce();
+        timeline.advance(1);
+        await Promise.all([worker.process(scope), worker.process(scope)]);
+        expect(receiver).toHaveBeenCalledTimes(2);
+        expect(provider).toHaveBeenCalledOnce();
+        const [, body, headers] = receiver.mock.calls[0];
+        expect(headers['x-bio-signature']).toBe('sha256=' + signWebhook(process.env[signingRef], headers['x-bio-timestamp'], body));
+        expect(receiver.mock.calls[1][2]['x-bio-event-id']).toBe(headers['x-bio-event-id']);
+        expect(JSON.parse(body)).toMatchObject({event: 'identity.validation.completed', source: 'WEB', result: {valid: true}});
+        expect(body).not.toContain(input.documentNumber);
+        expect(await timeline.service().findTransaction(scope)).toMatchObject({status: 'COMPLETED', webhookStatus: 'DELIVERED', webhookAttempts: 2});
+
+        const expires = await timeline.service().submit(tenant, 'WEB', input);
+        timeline.advance(31);
+        await worker.process({tenant, transactionId: expires.transactionId});
+        expect((await timeline.service().findTransaction({tenant, transactionId: expires.transactionId})).webhookStatus).toBe('FAILED');
+        expect(receiver).toHaveBeenCalledTimes(2);
+    });
+
+    it('rejects insecure webhook destinations and settings preserve other tenant custom values', async () => {
+        expect(publicIPv4('127.0.0.1')).toBe(false);
+        expect(publicIPv4('169.254.169.254')).toBe(false);
+        expect(publicIPv4('8.8.8.8')).toBe(true);
+        expect(() => webhookUrl('http://receiver.company.org')).toThrow();
+        expect(() => webhookUrl('https://localhost')).toThrow();
+        const url = '/api/tenants/' + tenant + '/identity-validation';
+        const headers = {'x-test-tenant': tenant};
+        const configuration = (await server.inject({url, headers})).json();
+        const rejected = await server.inject({method: 'PUT', url, headers, payload: {...configuration, webhookUrl: 'https://localhost'}});
+        expect(rejected.statusCode).toBe(400);
+        const accepted = await server.inject({method: 'PUT', url, headers, payload: {...configuration, retryIntervalSeconds: 4}});
+        expect(accepted.statusCode, accepted.body).toBe(200);
+        const stored = await TenantModel.findById(tenant).lean().orFail();
+        expect(stored.custom).toMatchObject({preserve: true, identityValidation: {retryIntervalSeconds: 4}});
+        expect((await server.inject({url, headers: {'x-test-tenant': other}})).statusCode).toBe(404);
+    });
+    it('limits public traffic per client and supplies a retry delay', async () => {
+        let code = 0;
+        for (let i = 0; i < 31; i++) {
+            const response = await server.inject({url: publicPath + '/tenants', remoteAddress: '192.0.2.9'});
+            code = response.statusCode;
+            if (code === 429) {
+                expect(response.headers['retry-after']).toEqual('60');
+                break;
+            }
+        }
+        expect(code).toBe(429);
+    });
+
+});

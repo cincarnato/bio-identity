@@ -5,7 +5,7 @@ import uniqueValidator from 'mongoose-unique-validator';
 import mongoosePaginate from 'mongoose-paginate-v2';
 import type {IIdentityValidation, ValidationInput, ValidationResult} from '../interfaces/IIdentityValidation.js';
 import {
-    IdentityValidationBaseSchema, ValidationInputSchema, ValidationSourceSchema, ValidationStatusSchema, WebhookStatusSchema,
+    AttemptCompletionSchema, IdentityValidationBaseSchema, ValidationInputSchema, ValidationSourceSchema, ValidationStatusSchema, WebhookStatusSchema,
 } from '../schemas/IdentityValidationSchema.js';
 
 const InputMongoSchema = new mongoose.Schema<ValidationInput>({
@@ -37,6 +37,11 @@ const ResultMongoSchema = new mongoose.Schema<ValidationResult>({
     status: String,
 }, {_id: false});
 
+const AttemptCompletionMongoSchema = new mongoose.Schema({
+    attemptNumber: Number, status: String, finishedAt: Date, durationMs: Number,
+    stage: String, httpStatus: Number, errorCode: String, errorMessage: String,
+}, {_id: false});
+
 const IdentityValidationSchema = new mongoose.Schema<IIdentityValidation>({
     transactionId: {
         type: String,
@@ -49,7 +54,14 @@ const IdentityValidationSchema = new mongoose.Schema<IIdentityValidation>({
     tenant: {type: mongoose.Schema.Types.ObjectId, ref: 'Tenant', required: true, immutable: true},
     source: {type: String, enum: ValidationSourceSchema.options, required: true},
     status: {type: String, enum: ValidationStatusSchema.options, required: true, default: 'PENDING'},
-    input: {type: InputMongoSchema, required: true},
+    input: {type: InputMongoSchema, required() { return !this.protectedInput; }},
+    protectedInput: String,
+    photoRef: String,
+    documentKey: String,
+    attemptCompletion: {
+        type: AttemptCompletionMongoSchema,
+        validate: value => AttemptCompletionSchema.safeParse(value).success,
+    },
     result: {type: ResultMongoSchema},
     attemptCount: {type: Number, required: true, default: 0, min: 0, validate: Number.isSafeInteger},
     lastAttemptAt: Date,
@@ -71,6 +83,9 @@ IdentityValidationSchema.index({status: 1, nextAttemptAt: 1});
 IdentityValidationSchema.index({status: 1, lockedUntil: 1});
 IdentityValidationSchema.index({status: 1, expiresAt: 1});
 IdentityValidationSchema.index({tenant: 1, createdAt: -1});
+IdentityValidationSchema.index({tenant: 1, documentKey: 1, createdAt: -1});
+IdentityValidationSchema.index({webhookStatus: 1, webhookExpiresAt: 1});
+IdentityValidationSchema.index({createdAt: 1}, {partialFilterExpression: {attemptCompletion: {$exists: true}}});
 IdentityValidationSchema.index({webhookStatus: 1, webhookNextAttemptAt: 1});
 IdentityValidationSchema.index({webhookStatus: 1, webhookLockedUntil: 1});
 

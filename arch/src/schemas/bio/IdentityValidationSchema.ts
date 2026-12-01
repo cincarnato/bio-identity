@@ -12,7 +12,7 @@ const schema: IEntitySchema = {
         source: {type: 'enum', enum: ['API', 'WEB'], required: true},
         status: {type: 'enum', enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED'], required: true, default: 'PENDING'},
         input: {
-            type: 'object', required: true,
+            type: 'object', required: false,
             schema: {
                 documentNumber: {type: 'string', required: true},
                 idTramite: {type: 'string', required: true},
@@ -23,6 +23,22 @@ const schema: IEntitySchema = {
                 photoRef: {type: 'string', required: false},
             },
         },
+        protectedInput: {type: 'string'},
+        photoRef: {type: 'string'},
+        attemptCompletion: {
+            type: 'object',
+            schema: {
+                attemptNumber: {type: 'number', required: true},
+                status: {type: 'enum', enum: ['SUCCESS', 'RETRYABLE_ERROR', 'PERMANENT_ERROR'], required: true},
+                finishedAt: {type: 'date', required: true},
+                durationMs: {type: 'number', required: true},
+                stage: {type: 'enum', enum: ['AUTHENTICATE', 'VALIDATE_FACIAL']},
+                httpStatus: {type: 'number'},
+                errorCode: {type: 'string'},
+                errorMessage: {type: 'string'},
+            },
+        },
+        documentKey: {type: 'string'},
         result: {
             type: 'object',
             schema: {

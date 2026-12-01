@@ -46,7 +46,10 @@ function InitializePermissions() {
         //Local modules permissions
         ...Object.values(BasePermissions),
         ...Object.values(NotificationPermissions),
+        IdentityValidationPermissions.Submit,
         IdentityValidationPermissions.View,
+        IdentityValidationPermissions.ViewSensitive,
+        IdentityValidationPermissions.ViewAllTenants,
         ValidationAttemptPermissions.View,
 
     ]

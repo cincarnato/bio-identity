@@ -1,0 +1,19 @@
+import {z} from 'zod';
+
+const milliseconds = z.coerce.number().int().min(1).max(2_147_483_647);
+const configSchema = z.object({
+    BIO_HTTP_BUDGET_MS: milliseconds.default(2500),
+    BIO_WORKER_INTERVAL_MS: milliseconds.default(2000),
+    BIO_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
+    BIO_ATTEMPT_TIMEOUT_MS: milliseconds.max(120_000).default(25_000),
+    BIO_WEBHOOK_TIMEOUT_MS: milliseconds.max(60_000).default(10_000),
+    BIO_PHOTO_MAX_BYTES: z.coerce.number().int().min(1024).max(5_000_000).default(2_000_000),
+    BIO_PHOTO_RETENTION_SECONDS: z.coerce.number().int().min(0).max(315_360_000).default(0),
+    BIO_INPUT_RETENTION_SECONDS: z.preprocess(value => value === '' ? undefined : value,
+        z.coerce.number().int().min(0).max(315_360_000).optional()),
+    BIO_PUBLIC_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(1200).default(30),
+});
+
+export function bioConfig() {
+    return configSchema.parse(process.env);
+}

@@ -9,6 +9,20 @@ const menu: MenuItem[] = [
     auth: false
   },
   {
+    icon: 'mdi-face-recognition',
+    text: 'bio.backofficeTitle',
+    link: {name: 'BioBackoffice'},
+    gallery: true,
+    permission: 'identityvalidation:view',
+  },
+  {
+    icon: 'mdi-card-account-details-outline',
+    text: 'bio.publicTitle',
+    link: {name: 'PublicIdentityValidation'},
+    gallery: true,
+    auth: false,
+  },
+  {
     icon: 'mdi-account-circle',
     text:'admin',
     gallery: true,

@@ -24,6 +24,10 @@ import {NotificationFastifyRoutes} from "../modules/base/routes/NotificationRout
 import {IdentityValidationFastifyRoutes} from "../modules/bio/routes/IdentityValidationRoutes.js"
 import {ValidationAttemptFastifyRoutes} from "../modules/bio/routes/ValidationAttemptRoutes.js"
 
+import {BioIntegrationRoutes} from "../modules/bio/routes/BioIntegrationRoutes.js";
+import {BioBackofficeRoutes} from "../modules/bio/routes/BioBackofficeRoutes.js";
+import {IdentityValidationWorkers} from "../modules/bio/workers/IdentityValidationWorkers.js";
+
 function FastifyServerFactory(rootDir:string) {
     const server = new FastifyServer(rootDir);
     server.fastifyDecorateRequest('authUser',null)
@@ -61,6 +65,9 @@ function FastifyServerFactory(rootDir:string) {
     server.fastifyRegister(NotificationFastifyRoutes)
     server.fastifyRegister(IdentityValidationFastifyRoutes)
     server.fastifyRegister(ValidationAttemptFastifyRoutes)
+    server.fastifyRegister(BioIntegrationRoutes)
+    server.fastifyRegister(BioBackofficeRoutes)
+    server.fastifyRegister(IdentityValidationWorkers)
 
 
 

@@ -1,0 +1,146 @@
+import {ForbiddenError, NotFoundError} from '@drax/common-back';
+import type {FastifyPluginAsync, FastifyRequest} from 'fastify';
+import {z} from 'zod';
+import {bioConfig} from '../config/BioConfig.js';
+import IdentityValidationServiceFactory from '../factory/services/IdentityValidationServiceFactory.js';
+import type {IIdentityValidation} from '../interfaces/IIdentityValidation.js';
+import type {Scope} from '../repository/mongo/IdentityValidationMongoRepository.js';
+import IdentityValidationPermissions from '../permissions/IdentityValidationPermissions.js';
+import {MongoIdSchema, ValidationStatusSchema} from '../schemas/IdentityValidationSchema.js';
+import {checkPublicToken, issuePublicToken} from '../storage/IdentityValidationPrivacy.js';
+import {documentNumberSchema, submissionSchema, terminal} from '../services/IdentityValidationService.js';
+import {listPublicTenants} from '../services/IdentityValidationTenantService.js';
+
+import {installBioErrorHandler, json, parse} from './BioHttp.js';
+
+const validId = z.uuid();
+const transactionPath = z.object({transactionId: validId});
+const publicSubmission = z.strictObject({tenantId: MongoIdSchema, input: submissionSchema, privacyAccepted: z.literal(true)});
+const publicTenantsQuery = z.object({page: z.coerce.number().int().min(1).max(1000).default(1)});
+const verification = z.strictObject({documentNumber: documentNumberSchema});
+const integrationPath = '/api/identity-validations';
+const publicPath = '/api/public/identity-validations';
+
+const response = z.object({
+    transactionId: validId,
+    status: ValidationStatusSchema,
+    result: z.object({valid: z.boolean(), score: z.number().optional()}).optional(),
+    createdAt: z.iso.datetime(),
+    completedAt: z.iso.datetime().optional(),
+    nextAttemptAt: z.iso.datetime().optional(),
+    expiresAt: z.iso.datetime(),
+});
+const publicResponse = response.pick({transactionId: true, status: true}).extend({
+    valid: z.boolean().optional(),
+    consultationToken: z.string().optional(),
+});
+
+function authenticatedTenant(request: FastifyRequest, permission: string) {
+    request.rbac.assertPermission(permission);
+    if (!request.rbac.tenantId) throw new ForbiddenError();
+    return request.rbac.tenantId;
+}
+
+function view(transaction: IIdentityValidation) {
+    return {
+        transactionId: transaction.transactionId, status: transaction.status,
+        result: transaction.result && {valid: transaction.result.valid, score: transaction.result.score},
+        createdAt: transaction.createdAt.toISOString(), completedAt: transaction.completedAt?.toISOString(),
+        nextAttemptAt: transaction.nextAttemptAt?.toISOString(), expiresAt: transaction.expiresAt.toISOString(),
+    };
+}
+
+function publicView(transaction: IIdentityValidation) {
+    return {
+        transactionId: transaction.transactionId, status: transaction.status,
+        valid: transaction.status === 'COMPLETED' ? transaction.result?.valid : undefined,
+    };
+}
+
+function publicRateLimit(max: number) {
+    let resetAt = 0;
+    const requests = new Map<string, number>();
+    return (ip: string) => {
+        const now = Date.now();
+        if (now >= resetAt) {
+            resetAt = now + 60_000;
+            requests.clear();
+        }
+        if (requests.size >= 10_000 && !requests.has(ip)) return false;
+        const count = (requests.get(ip) ?? 0) + 1;
+        requests.set(ip, count);
+        return count <= max;
+    };
+}
+
+export const BioIntegrationRoutes: FastifyPluginAsync = async fastify => {
+    installBioErrorHandler(fastify);
+    const service = IdentityValidationServiceFactory.instance;
+    const config = bioConfig();
+    const bodyLimit = Math.ceil(config.BIO_PHOTO_MAX_BYTES / 3) * 4 + 8192;
+    const responses = {200: json(response), 202: json(response)};
+    const publicResponses = {200: json(publicResponse), 202: json(publicResponse)};
+    const tag = ['Bio'];
+    const limitPublic = publicRateLimit(config.BIO_PUBLIC_RATE_PER_MINUTE);
+    const noCache = async (_request, reply) => { reply.header('cache-control', 'no-store'); };
+    const publicHook = async (request, reply) => {
+        reply.header('cache-control', 'no-store');
+        if (!limitPublic(request.ip)) {
+            return reply.code(429).header('retry-after', '60').send({error: 'Demasiadas solicitudes'});
+        }
+    };
+
+    fastify.post(integrationPath, {
+        bodyLimit, onRequest: noCache,
+        schema: {tags: tag, body: json(submissionSchema), response: responses},
+    }, async (request, reply) => {
+        const tenant = authenticatedTenant(request, IdentityValidationPermissions.Submit);
+        const transaction = await service.submit(tenant, 'API', request.body);
+        reply.header('location', integrationPath + '/by-transaction/' + transaction.transactionId);
+        return reply.code(terminal(transaction.status) ? 200 : 202).send(view(transaction));
+    });
+
+    const scopeFor = (request: FastifyRequest): Scope => ({
+        tenant: authenticatedTenant(request, IdentityValidationPermissions.View),
+        transactionId: parse(transactionPath, request.params).transactionId,
+    });
+
+    fastify.get(integrationPath + '/by-transaction/:transactionId', {
+        onRequest: noCache, schema: {tags: tag, params: json(transactionPath), response: {200: json(response)}},
+    }, async request => view(await service.findTransaction(scopeFor(request))));
+
+    fastify.post(integrationPath + '/:transactionId/verify', {
+        onRequest: noCache, schema: {tags: tag, params: json(transactionPath), body: json(verification), response: {200: json(response)}},
+    }, async request => view(await service.verifyDocument(scopeFor(request), parse(verification, request.body).documentNumber)));
+
+    fastify.get(publicPath + '/tenants', {
+        onRequest: publicHook,
+        schema: {
+            tags: tag, security: [], querystring: json(publicTenantsQuery),
+            response: {200: json(z.array(z.object({_id: MongoIdSchema, name: z.string()})))},
+        },
+    }, request => listPublicTenants(parse(publicTenantsQuery, request.query).page));
+
+    fastify.post(publicPath, {
+        bodyLimit, onRequest: publicHook, schema: {tags: tag, security: [], body: json(publicSubmission), response: publicResponses},
+    }, async (request, reply) => {
+        const {tenantId, input} = parse(publicSubmission, request.body);
+        const transaction = await service.submit(tenantId, 'WEB', input);
+        return reply.code(terminal(transaction.status) ? 200 : 202).send({
+            ...publicView(transaction),
+            consultationToken: issuePublicToken(transaction.transactionId, transaction.expiresAt, tenantId),
+        });
+    });
+
+    fastify.get(publicPath + '/:transactionId', {
+        onRequest: publicHook, schema: {tags: tag, security: [], params: json(transactionPath), response: {200: json(publicResponse)}},
+    }, async request => {
+        const {transactionId} = parse(transactionPath, request.params);
+        const token = request.headers['x-validation-token'];
+        const tenant = typeof token === 'string' && checkPublicToken(transactionId, token);
+        if (!tenant) throw new NotFoundError();
+        const record = await service.findTransaction({transactionId, tenant});
+        if (record.source !== 'WEB') throw new NotFoundError();
+        return publicView(record);
+    });
+};

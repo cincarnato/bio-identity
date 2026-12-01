@@ -1,12 +1,45 @@
-import {ZodErrorToValidationError} from '@drax/common-back';
+import {randomUUID} from 'node:crypto';
+import {BadRequestError, NotFoundError, ZodErrorToValidationError} from '@drax/common-back';
 import {AbstractService} from '@drax/crud-back';
-import type {IIdentityValidation, IIdentityValidationCreate, IIdentityValidationUpdate} from '../interfaces/IIdentityValidation.js';
-import type {IIdentityValidationRepository} from '../interfaces/IIdentityValidationRepository.js';
-import {IdentityValidationCreateSchema, IdentityValidationSchema, IdentityValidationUpdateSchema} from '../schemas/IdentityValidationSchema.js';
+import {z} from 'zod';
+import {bioConfig} from '../config/BioConfig.js';
+import ValidationAttemptServiceFactory from '../factory/services/ValidationAttemptServiceFactory.js';
+import type {IIdentityValidation, IIdentityValidationCreate, IIdentityValidationUpdate, ValidationSource} from '../interfaces/IIdentityValidation.js';
+import {facialValidationInputSchema, RenaperError, RenaperProvider} from '../provider/RenaperProvider.js';
+import type IdentityValidationMongoRepository from '../repository/mongo/IdentityValidationMongoRepository.js';
+import type {Scope} from '../repository/mongo/IdentityValidationMongoRepository.js';
+import {IdentityValidationCreateSchema, IdentityValidationSchema, IdentityValidationUpdateSchema, ValidationInputSchema} from '../schemas/IdentityValidationSchema.js';
+import {decodePhoto, decryptBio, documentKey, encryptBio, readPhoto, removePhoto, storePhoto} from '../storage/IdentityValidationPrivacy.js';
+import {assertTenantValidation, tenantValidationConfig} from './IdentityValidationTenantService.js';
+import type {IIdentityValidationTenantConfig} from '../interfaces/IIdentityValidationTenantConfig.js';
+
+const documentNumberSchema = z.string().regex(/^\d{1,32}$/);
+const submissionSchema = facialValidationInputSchema.extend({
+    documentNumber: documentNumberSchema,
+    idTramite: z.string().regex(/^\d{1,32}$/),
+    name: z.string().trim().min(1).max(150),
+    lastName: z.string().trim().min(1).max(150),
+}).strict();
+
+const privateInputSchema = ValidationInputSchema.omit({photoRef: true});
+const terminal = (status: string) => ['COMPLETED', 'FAILED', 'EXPIRED'].includes(status);
+type Clock = () => Date;
+
+function event(transactionId: string, name: string) {
+    console.info(JSON.stringify({module: 'bio', transactionId, event: name}));
+}
 
 class IdentityValidationService extends AbstractService<IIdentityValidation, IIdentityValidationCreate, IIdentityValidationUpdate> {
-    constructor(repository: IIdentityValidationRepository) {
-        super(repository, IdentityValidationUpdateSchema, IdentityValidationSchema);
+    constructor(
+        private readonly validations: IdentityValidationMongoRepository,
+        private readonly provider = () => new RenaperProvider(),
+        private readonly clock: Clock = () => new Date(),
+    ) {
+        super(validations, IdentityValidationUpdateSchema, IdentityValidationSchema);
+    }
+
+    operationalMetrics(tenant: string | undefined, since: Date) {
+        return this.validations.operationalMetrics(tenant, since);
     }
 
     async validateInputCreate(data: IIdentityValidationCreate): Promise<IIdentityValidationCreate> {
@@ -18,7 +51,192 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
     async validateInputUpdatePartial(data: IIdentityValidationUpdate): Promise<IIdentityValidationUpdate> {
         return this.validateInputUpdate(data);
     }
+
+    async submit(tenant: string, source: ValidationSource, body: unknown) {
+        const config = await assertTenantValidation(tenant, source);
+        const parsed = submissionSchema.safeParse(body);
+        if (!parsed.success) throw new BadRequestError('Los datos de validación tienen un formato inválido');
+        const {foto, ...input} = parsed.data;
+        const photo = decodePhoto(foto);
+        const transactionId = randomUUID();
+        const scope = {tenant, transactionId};
+        const protectedInput = encryptBio(Buffer.from(JSON.stringify(input)), 'input:' + transactionId).toString('base64');
+        const indexedDocument = documentKey(tenant, input.documentNumber);
+        const photoRef = await storePhoto(photo, transactionId);
+        const createdAt = this.clock();
+
+        try {
+            await this.validations.insertProtected({
+                ...scope, source, createdAt, protectedInput, photoRef, documentKey: indexedDocument,
+                nextAttemptAt: createdAt,
+                expiresAt: new Date(createdAt.getTime() + config.retryTimeoutSeconds * 1000),
+                webhookStatus: config.webhookUrl && config.webhookSecretRef ? 'WAITING_RESULT' : 'NOT_REQUIRED',
+            });
+        } catch (error) {
+            // A network failure can occur after MongoDB committed the insert.
+            const persisted = await this.validations.byTransaction(scope).catch(() => undefined);
+            if (persisted === null) await removePhoto(photoRef).catch(() => event(transactionId, 'photo_cleanup_deferred'));
+            if (!persisted) throw error;
+        }
+
+        event(transactionId, 'created');
+        const processing = this.process(scope).catch(() => event(transactionId, 'processing_interrupted'));
+        const budget = bioConfig().BIO_HTTP_BUDGET_MS;
+        let timer: ReturnType<typeof setTimeout>;
+        try {
+            await Promise.race([processing, new Promise<void>(resolve => {timer = setTimeout(resolve, budget);})]);
+        } finally {
+            clearTimeout(timer);
+        }
+        return this.findTransaction(scope);
+    }
+
+    async findTransaction(scope: Scope) {
+        const transaction = await this.validations.byTransaction(scope);
+        if (!transaction) throw new NotFoundError();
+        return transaction;
+    }
+
+    readPrivateInput(transaction: Pick<IIdentityValidation, 'transactionId' | 'protectedInput' | 'input'>) {
+        if (!transaction.protectedInput) return transaction.input && privateInputSchema.parse(transaction.input);
+        const input = decryptBio(Buffer.from(transaction.protectedInput, 'base64'), 'input:' + transaction.transactionId);
+        return privateInputSchema.parse(JSON.parse(input.toString()));
+    }
+
+    async verifyDocument(scope: Scope, documentNumber: string) {
+        const transaction = await this.findTransaction(scope);
+        if (transaction.status !== 'COMPLETED' || !transaction.result
+            || this.readPrivateInput(transaction)?.documentNumber !== documentNumber) throw new NotFoundError();
+        return transaction;
+    }
+
+    async process(scope: Scope) {
+        const config = await tenantValidationConfig(scope.tenant);
+        const now = this.clock();
+        const token = randomUUID();
+        const options = bioConfig();
+        const until = new Date(now.getTime() + options.BIO_ATTEMPT_TIMEOUT_MS + 30_000);
+        const previous = await this.validations.acquire(scope, now, token, until, !config.enabled);
+        if (!previous) return;
+
+        const attempts = ValidationAttemptServiceFactory.instance;
+        const id = previous._id.toString();
+        if (previous.attemptCompletion) await this.settleAttempt(scope, previous);
+        if (previous.status === 'PROCESSING') {
+            await attempts.reconcile(scope.tenant, id, previous.attemptCount, previous.lastAttemptAt, now);
+            event(scope.transactionId, 'recovered');
+        }
+        if (previous.expiresAt <= this.clock()) {
+            await this.complete(scope, token, 'EXPIRED', config);
+            return;
+        }
+
+        // Recheck after acquiring, so a tenant disabled while the job was waiting is suspended.
+        const currentConfig = await tenantValidationConfig(scope.tenant);
+        if (!currentConfig.enabled) {
+            const now = this.clock();
+            if (previous.expiresAt <= now) await this.complete(scope, token, 'EXPIRED', currentConfig);
+            else await this.validations.finish(scope, token, now, {
+                status: 'PENDING', nextAttemptAt: new Date(now.getTime() + currentConfig.retryIntervalSeconds * 1000),
+            });
+            return;
+        }
+
+        const startedAt = this.clock();
+        const reserved = await this.validations.reserveAttempt(scope, token, startedAt);
+        if (!reserved) return;
+        const attemptNumber = reserved.attemptCount;
+        await attempts.start({tenant: scope.tenant, identityValidation: id, attemptNumber, startedAt});
+        event(scope.transactionId, 'attempt_started');
+
+        let result: IIdentityValidation['result'];
+        let failure: RenaperError | undefined;
+        try {
+            const input = this.readPrivateInput(reserved);
+            const ref = reserved.photoRef ?? reserved.input?.photoRef;
+            if (!input || !ref) throw new RenaperError('validateFacial', 'MISSING_INPUT', 'faltan datos de la operación', false);
+            const foto = (await readPhoto(ref, scope.transactionId)).toString('base64');
+            const remaining = reserved.expiresAt.getTime() - this.clock().getTime();
+            if (remaining <= 0 || !(await this.validations.owns(scope, token, this.clock()))) return;
+            const response = await this.provider().validateFacial({
+                ...input, foto,
+            }, AbortSignal.timeout(Math.min(options.BIO_ATTEMPT_TIMEOUT_MS, remaining)));
+            result = {valid: response.valid, score: response.score};
+        } catch (error) {
+            failure = error instanceof RenaperError
+                ? error
+                : new RenaperError('validateFacial', 'LOCAL_PROCESSING_ERROR', 'falló el acceso a los datos privados', true);
+        }
+
+        const finishedAt = this.clock();
+        if (!await this.validations.owns(scope, token, finishedAt)) return;
+        const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
+        if (reserved.expiresAt <= finishedAt) {
+            await this.complete(scope, token, 'EXPIRED', currentConfig, undefined, {
+                attemptNumber, status: 'RETRYABLE_ERROR', errorCode: 'DEADLINE',
+                errorMessage: 'Venció el plazo de la operación', finishedAt, durationMs,
+            });
+            return;
+        }
+
+        if (!failure) {
+            await this.complete(scope, token, 'COMPLETED', currentConfig, result, {
+                attemptNumber, status: 'SUCCESS', finishedAt, durationMs,
+            });
+            return;
+        }
+
+        const attemptCompletion: IIdentityValidation['attemptCompletion'] = {
+            attemptNumber, status: failure.retryable ? 'RETRYABLE_ERROR' : 'PERMANENT_ERROR',
+            stage: failure.stage, httpStatus: failure.httpStatus, errorCode: failure.errorCode,
+            errorMessage: failure.errorMessage, finishedAt, durationMs,
+        };
+        if (!failure.retryable) {
+            await this.complete(scope, token, 'FAILED', currentConfig, undefined, attemptCompletion);
+            return;
+        }
+
+        const delay = Math.max(currentConfig.retryIntervalSeconds * 1000, failure.retryAfterMs ?? 0);
+        const saved = await this.validations.finish(scope, token, this.clock(), {
+            status: 'PENDING', attemptCompletion,
+            nextAttemptAt: new Date(Math.min(finishedAt.getTime() + delay, reserved.expiresAt.getTime())),
+        });
+        if (saved) {
+            event(scope.transactionId, 'retry_scheduled');
+            await this.settleAttempt(scope, saved);
+        }
+    }
+
+    async settlePendingAttempt(scope: Scope) {
+        const record = await this.validations.byTransaction(scope);
+        if (record) await this.settleAttempt(scope, record);
+    }
+
+    private async settleAttempt(scope: Scope, record: Pick<IIdentityValidation, '_id' | 'attemptCompletion'>) {
+        if (!record.attemptCompletion) return;
+        const {attemptNumber, ...outcome} = record.attemptCompletion;
+        await ValidationAttemptServiceFactory.instance.finish(scope.tenant, record._id.toString(), attemptNumber, outcome);
+        await this.validations.clearAttemptCompletion(scope, attemptNumber);
+    }
+
+    private async complete(
+        scope: Scope, token: string, status: 'COMPLETED' | 'FAILED' | 'EXPIRED',
+        config: IIdentityValidationTenantConfig, result?: IIdentityValidation['result'],
+        attemptCompletion?: IIdentityValidation['attemptCompletion'],
+    ) {
+        const completedAt = this.clock();
+        const webhook = config.webhookUrl && config.webhookSecretRef;
+        const saved = await this.validations.finish(scope, token, completedAt, {
+            status, result, completedAt, attemptCompletion, webhookStatus: webhook ? 'PENDING' : 'NOT_REQUIRED',
+            webhookNextAttemptAt: webhook ? completedAt : undefined,
+            webhookExpiresAt: webhook ? new Date(completedAt.getTime() + config.webhookRetryTimeoutSeconds * 1000) : undefined,
+        });
+        if (saved) {
+            event(scope.transactionId, status.toLowerCase());
+            await this.settleAttempt(scope, saved);
+        }
+    }
 }
 
+export {IdentityValidationService, documentNumberSchema, submissionSchema, terminal};
 export default IdentityValidationService;
-export {IdentityValidationService};

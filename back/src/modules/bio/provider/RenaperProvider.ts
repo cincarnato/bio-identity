@@ -35,10 +35,43 @@ const envelopeSchema = z.object({data: z.unknown().optional()});
 const tokenSchema = z.object({token: requiredCredential});
 const serviceErrorSchema = z.object({code: z.union([z.string(), z.number()])});
 
+export {facialValidationInputSchema};
 export type FacialValidationInput = z.infer<typeof facialValidationInputSchema>;
 export type FacialValidationResult = z.infer<typeof facialValidationResultSchema>;
 
 type Stage = 'authenticate' | 'validateFacial';
+
+export class RenaperError extends OperationFailError {
+    constructor(
+        stage: Stage,
+        public readonly errorCode: string,
+        message: string,
+        public readonly retryable: boolean,
+        public readonly httpStatus?: number,
+        public readonly retryAfterMs?: number,
+    ) {
+        const safeMessage = errorCode === 'INVALID_CONFIGURATION' ? `RENAPER ${message}` : `RENAPER ${stage} ${message}`;
+        super(safeMessage);
+        this.errorMessage = safeMessage;
+        this.stage = stage === 'authenticate' ? 'AUTHENTICATE' : 'VALIDATE_FACIAL';
+    }
+
+    readonly stage: 'AUTHENTICATE' | 'VALIDATE_FACIAL';
+
+    readonly errorMessage: string;
+}
+
+export function retryAfterMs(value: string | null, now = Date.now()) {
+    if (!value) return undefined;
+    const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
+    return Number.isFinite(delay) ? Math.min(Math.max(0, delay), 315_360_000_000) : undefined;
+}
+
+function retryableResponse(stage: Stage, status: number) {
+    if ([408, 425, 429, 500, 502, 503, 504].includes(status)) return true;
+    if (stage === 'authenticate' && [401, 403].includes(status)) return false;
+    return ![400, 401, 403, 404, 405, 413, 415, 422, 501, 505].includes(status) && status >= 400;
+}
 
 export class RenaperProvider {
     private readonly config: z.infer<typeof configSchema>;
@@ -47,34 +80,34 @@ export class RenaperProvider {
         const config = configSchema.safeParse(process.env);
         if (!config.success) {
             const fields = config.error.issues.map(issue => issue.path.join('.')).join(', ');
-            throw new OperationFailError(`RENAPER configuración inválida (${fields})`);
+            throw new RenaperError('authenticate', 'INVALID_CONFIGURATION', `configuración inválida (${fields})`, false);
         }
         this.config = config.data;
     }
 
-    async authenticate(): Promise<string> {
+    async authenticate(deadline?: AbortSignal): Promise<string> {
         const response = await this.post('authenticate', this.config.RENAPER_AUTH_URL, {
             headers: {'Content-Type': 'application/x-www-form-urlencoded'},
             body: new URLSearchParams({
                 username: this.config.RENAPER_USERNAME,
                 password: this.config.RENAPER_PASSWORD,
             }),
-        });
+        }, [], deadline);
         const token = tokenSchema.safeParse(response).data?.token
             ?? tokenSchema.safeParse(envelopeSchema.safeParse(response).data?.data).data?.token;
         if (token === undefined) {
-            throw new OperationFailError('RENAPER authenticate no devolvió un token válido');
+            throw new RenaperError('authenticate', 'INVALID_RESPONSE', 'no devolvió un token válido', true);
         }
         return token;
     }
 
-    async validateFacial(input: FacialValidationInput): Promise<FacialValidationResult> {
+    async validateFacial(input: FacialValidationInput, deadline?: AbortSignal): Promise<FacialValidationResult> {
         const body = facialValidationInputSchema.safeParse(input);
         if (!body.success) {
-            throw new OperationFailError('RENAPER validateFacial recibió datos con formato inválido');
+            throw new RenaperError('validateFacial', 'INVALID_INPUT', 'recibió datos con formato inválido', false);
         }
 
-        const token = await this.authenticate();
+        const token = await this.authenticate(deadline);
         const response = await this.post('validateFacial', this.config.RENAPER_FACIAL_VALIDATION_URL, {
             headers: {
                 Authorization: `Bearer ${token}`,
@@ -82,26 +115,28 @@ export class RenaperProvider {
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify(body.data),
-        }, [token, ...Object.values(body.data)]);
+        }, [token, ...Object.values(body.data)], deadline);
 
         const result = facialValidationResultSchema.safeParse(envelopeSchema.safeParse(response).data?.data ?? response);
         if (!result.success) {
-            throw new OperationFailError('RENAPER validateFacial devolvió un resultado con formato inválido');
+            throw new RenaperError('validateFacial', 'INVALID_RESPONSE', 'devolvió un resultado con formato inválido', true);
         }
         return result.data;
     }
 
-    private async post(stage: Stage, url: string, request: RequestInit, sensitiveValues: string[] = []): Promise<unknown> {
-        const signal = AbortSignal.timeout(this.config.RENAPER_TIMEOUT_MS);
+    private async post(stage: Stage, url: string, request: RequestInit, sensitiveValues: string[] = [], deadline?: AbortSignal): Promise<unknown> {
+        const timeout = AbortSignal.timeout(this.config.RENAPER_TIMEOUT_MS);
+        const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
         let response: Response;
         try {
             response = await fetch(url, {...request, method: 'POST', signal, redirect: 'manual'});
         } catch {
             const reason = signal.aborted ? 'superó el tiempo de espera' : 'falló la conexión';
-            throw new OperationFailError(`RENAPER ${stage} ${reason}`);
+            throw new RenaperError(stage, signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR', reason, true);
         }
 
         const payload: unknown = await response.json().catch(() => undefined);
+        if (signal.aborted) throw new RenaperError(stage, 'TIMEOUT', 'superó el tiempo de espera', true, response.status);
         if (!response.ok) {
             const data = envelopeSchema.safeParse(payload).data?.data;
             const code = serviceErrorSchema.safeParse(payload).data?.code
@@ -112,12 +147,15 @@ export class RenaperProvider {
                 ...sensitiveValues];
             const safeCode = /^[a-z0-9_.-]{1,64}$/i.test(codeText)
                 && !secrets.some(value => value?.trim().toLowerCase() === codeText.toLowerCase());
-            throw new OperationFailError(`RENAPER ${stage} HTTP ${response.status}${safeCode ? ` (${codeText})` : ''}`);
+            throw new RenaperError(
+                stage, safeCode ? codeText : 'HTTP_ERROR', `HTTP ${response.status}${safeCode ? ` (${codeText})` : ''}`,
+                retryableResponse(stage, response.status), response.status, retryAfterMs(response.headers.get('retry-after')),
+            );
         }
 
         if (payload === undefined) {
             const reason = signal.aborted ? 'superó el tiempo de espera' : 'devolvió JSON inválido';
-            throw new OperationFailError(`RENAPER ${stage} ${reason}`);
+            throw new RenaperError(stage, 'INVALID_RESPONSE', reason, true, response.status);
         }
         return payload;
     }
