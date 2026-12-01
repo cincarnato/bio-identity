@@ -8,6 +8,34 @@ El repositorio esta organizado como monorepo con tres paquetes principales:
 - `back/`: API backend con Fastify, MongoDB, Zod y Vitest.
 - `arch/`: paquete de arquitectura y generacion basado en `@drax/arch`.
 
+## Validación facial con RENAPER
+
+Cargá las variables `RENAPER_*` de `back/.env.example` en el entorno del backend. Las URLs del ejemplo apuntan al entorno de pruebas y el timeout predeterminado es de 10 segundos por solicitud.
+
+Ejemplo en TypeScript desde `back/`, con datos ficticios y una foto JPEG de prueba:
+
+```ts
+import {readFile} from 'node:fs/promises';
+import {RenaperProvider} from './src/modules/bio/provider/RenaperProvider.js';
+
+const provider = new RenaperProvider();
+const foto = (await readFile('foto-ficticia.jpg')).toString('base64');
+const {valid, score} = await provider.validateFacial({
+    documentNumber: '00123456',
+    idTramite: '00012345678',
+    gender: 'F',
+    birthDate: '1990-01-31',
+    name: 'Ana',
+    lastName: 'Pérez',
+    foto,
+});
+
+console.log(valid ? 'Identidad validada' : 'Identidad no validada');
+if (score !== undefined) console.log('Puntaje', score);
+```
+
+Para correr las pruebas simuladas desde `back/`, ejecutá `npx vitest run test/modules/bio/renaper-provider.test.ts`.
+
 ## AI skills
 
 Este scaffold usa `.agent` como submodulo Git para compartir los skills de agentes entre proyectos Drax.
