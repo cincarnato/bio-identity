@@ -225,7 +225,7 @@ watch(menuOpen, (open) => {
               >
                 <template v-slot:prepend>
                   <v-avatar :color="getNotificationColor(notification.type)">
-                    <v-icon :icon="getNotificationIcon(notification.type)" color="white"></v-icon>
+                    <v-icon :icon="getNotificationIcon(notification.type)"></v-icon>
                   </v-avatar>
                 </template>
 
@@ -280,7 +280,7 @@ watch(menuOpen, (open) => {
           v-else-if="!loading"
           class="text-center pa-8 text-medium-emphasis"
         >
-          <v-icon size="64" color="grey-lighten-1">mdi-bell-outline</v-icon>
+          <v-icon size="64" color="muted">mdi-bell-outline</v-icon>
           <div class="mt-2">No hay notificaciones</div>
         </div>
 
@@ -327,11 +327,11 @@ watch(menuOpen, (open) => {
 }
 
 .notification-list::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.2);
+  background: rgba(var(--v-theme-on-surface), 0.2);
   border-radius: 4px;
 }
 
 .notification-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(var(--v-theme-on-surface), 0.3);
 }
 </style>

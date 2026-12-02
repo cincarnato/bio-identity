@@ -2,6 +2,7 @@
 import {onMounted, onUnmounted, reactive, ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 import FacialCapture from '../components/FacialCapture.vue'
+import BioStatusChip from '../components/BioStatusChip.vue'
 import {bioProvider, type BioInput, type BioTenant, type PublicValidation} from '../providers/BioProvider'
 
 const {t} = useI18n()
@@ -111,15 +112,15 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
     <v-card rounded="lg" class="pa-5 pa-md-8">
       <v-alert v-if="error" type="warning" variant="tonal" class="mb-5" aria-live="polite">{{ error }}</v-alert>
       <template v-if="result">
-        <h2 class="text-h5 mb-3">{{ t('bio.status.' + result.status) }}</h2>
+        <h2 class="mb-3"><BioStatusChip :status="result.status" /></h2>
         <p class="mb-4" role="status">{{ t(result.status === 'COMPLETED' ? (result.valid ? 'bio.verified' : 'bio.notVerified')
           : ['PENDING', 'PROCESSING'].includes(result.status) ? 'bio.pending' : 'bio.ended') }}</p>
         <p class="text-body-2">{{ t('bio.transaction') }}</p>
         <p class="font-weight-medium mb-3 text-break">{{ result.transactionId }}</p>
         <p class="mb-4">{{ t('bio.shareId') }}</p>
-        <v-btn prepend-icon="mdi-content-copy" variant="tonal" @click="copyTransaction">{{ t(copied ? 'bio.copied' : 'bio.copy') }}</v-btn>
+        <v-btn prepend-icon="mdi-content-copy" color="primary" variant="outlined" @click="copyTransaction">{{ t(copied ? 'bio.copied' : 'bio.copy') }}</v-btn>
         <v-btn v-if="['EXPIRED', 'FAILED'].includes(result.status) || (result.status === 'COMPLETED' && !result.valid)"
-               variant="text" class="ml-2" @click="reset">{{ t('bio.restart') }}</v-btn>
+               color="retry" variant="text" class="ml-2" @click="reset">{{ t('bio.restart') }}</v-btn>
       </template>
       <v-form v-else @submit.prevent="step === 3 ? submit() : advance()">
         <v-progress-linear :model-value="step * 100 / 3" color="primary" rounded class="mb-5" />
@@ -130,7 +131,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
           <div class="d-flex flex-wrap ga-2">
             <v-btn v-if="tenantPage > 1" variant="text" :disabled="loadingTenants" @click="loadTenants(tenantPage - 1)">{{ t('bio.previousTenants') }}</v-btn>
             <v-btn v-if="tenants.length === 100" variant="text" :disabled="loadingTenants" @click="loadTenants(tenantPage + 1)">{{ t('bio.moreTenants') }}</v-btn>
-            <v-btn v-if="error" variant="text" @click="loadTenants()">{{ t('bio.retry') }}</v-btn>
+            <v-btn v-if="error" color="retry" variant="text" @click="loadTenants()">{{ t('bio.retry') }}</v-btn>
           </div>
         </template>
         <template v-if="step === 2">

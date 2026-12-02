@@ -2,6 +2,7 @@
 import {computed, ref, watch} from 'vue'
 import {useAuth, useAuthStore} from '@drax/identity-vue'
 import {useI18n} from 'vue-i18n'
+import BioStatusChip from '../components/BioStatusChip.vue'
 import {bioProvider} from '../providers/BioProvider'
 
 const {t} = useI18n()
@@ -53,7 +54,7 @@ watch([page, limit, tenant, canBrowse], async ([currentPage, currentLimit, , all
         <template #item.transactionId="{item}">{{ item.identityValidation.transactionId }}</template>
         <template #item.tenantName="{item}">{{ item.tenant.name }}</template>
         <template #item.status="{item}">
-          <v-chip size="small">{{ t('bio.status.' + item.status) }}</v-chip>
+          <BioStatusChip :status="item.status" />
         </template>
         <template #item.startedAt="{item}">{{ new Date(item.startedAt).toLocaleString() }}</template>
         <template #item.stage="{item}">{{ item.stage ? t('bio.stages.' + item.stage) : '—' }}</template>

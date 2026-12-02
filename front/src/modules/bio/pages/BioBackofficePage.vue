@@ -2,6 +2,7 @@
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useAuth, useAuthStore, useTenant} from '@drax/identity-vue'
 import {useI18n} from 'vue-i18n'
+import BioStatusChip from '../components/BioStatusChip.vue'
 import {bioProvider, type BioAttempt, type BioRecord, type BioTenant} from '../providers/BioProvider'
 
 const {t} = useI18n()
@@ -124,13 +125,13 @@ onMounted(async () => {
                          :items-length="total" :loading="busy" :items-per-page-options="[10,25,50,100]" @update:options="load">
       <template #item.tenantName="{item}">{{ item.tenant.name }}</template>
       <template #item.person="{item}">{{ [item.name, item.lastName].filter(Boolean).join(' ') || '—' }}</template>
-      <template #item.status="{item}"><v-chip size="small" :color="item.status === 'COMPLETED' ? 'success' : undefined">{{ t('bio.status.' + item.status) }}</v-chip></template>
+      <template #item.status="{item}"><BioStatusChip :status="item.status" /></template>
       <template #item.valid="{item}">{{ item.result ? t(item.result.valid ? 'bio.yes' : 'bio.no') : '—' }}</template>
       <template #item.score="{item}">{{ item.result?.score ?? '—' }}</template>
       <template #item.createdAt="{item}">{{ date(item.createdAt) }}</template>
       <template #item.nextAttemptAt="{item}">{{ date(item.nextAttemptAt) }}</template>
       <template #item.expiresAt="{item}">{{ date(item.expiresAt) }}</template>
-      <template #item.webhookStatus="{item}">{{ t('bio.status.' + item.webhookStatus) }}</template>
+      <template #item.webhookStatus="{item}"><BioStatusChip :status="item.webhookStatus" /></template>
       <template #item.actions="{item}"><v-btn variant="text" size="small" @click="open(item._id)">{{ t('bio.detail') }}</v-btn></template>
     </v-data-table-server>
     <v-dialog v-model="detailOpen" max-width="1000" scrollable>
@@ -142,8 +143,8 @@ onMounted(async () => {
             <v-row dense class="mb-4">
               <v-col cols="12" sm="6"><strong>{{ t('bio.transaction') }}</strong><div class="text-break">{{ detail.transactionId }}</div></v-col>
               <v-col cols="12" sm="6"><strong>{{ t('bio.tenant') }}</strong><div>{{ detail.tenant.name }}</div></v-col>
-              <v-col cols="6" sm="3"><strong>{{ t('bio.fields.status') }}</strong><div>{{ t('bio.status.' + detail.status) }}</div></v-col>
-              <v-col cols="6" sm="3"><strong>{{ t('bio.fields.webhookStatus') }}</strong><div>{{ t('bio.status.' + detail.webhookStatus) }}</div></v-col>
+              <v-col cols="6" sm="3"><strong>{{ t('bio.fields.status') }}</strong><div class="mt-1"><BioStatusChip :status="detail.status" /></div></v-col>
+              <v-col cols="6" sm="3"><strong>{{ t('bio.fields.webhookStatus') }}</strong><div class="mt-1"><BioStatusChip :status="detail.webhookStatus" /></div></v-col>
               <v-col cols="6" sm="3"><strong>{{ t('bio.fields.valid') }}</strong><div>{{ detail.result ? t(detail.result.valid ? 'bio.yes' : 'bio.no') : '—' }}</div></v-col>
               <v-col cols="6" sm="3"><strong>{{ t('bio.fields.score') }}</strong><div>{{ detail.result?.score ?? '—' }}</div></v-col>
               <v-col v-for="key in dates" :key="key" cols="6" sm="3"><strong>{{ t('bio.fields.' + key) }}</strong><div>{{ date(detail[key]) }}</div></v-col>
@@ -155,7 +156,7 @@ onMounted(async () => {
               <h2 class="text-h6 mb-2">{{ t('bio.attempts') }}</h2>
               <v-data-table :headers="attemptHeaders" :items="attempts" :items-per-page="25" hide-default-footer>
                 <template #item.startedAt="{item}">{{ date(item.startedAt) }}</template>
-                <template #item.status="{item}"><v-chip size="small">{{ t('bio.status.' + item.status) }}</v-chip></template>
+                <template #item.status="{item}"><BioStatusChip :status="item.status" /></template>
               </v-data-table>
               <v-pagination v-if="totalAttempts > 25" v-model="attemptPage" :length="Math.ceil(totalAttempts / 25)" @update:model-value="loadAttempts(detail._id)" />
             </template>

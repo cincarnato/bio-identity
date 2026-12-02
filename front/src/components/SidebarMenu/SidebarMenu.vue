@@ -16,7 +16,7 @@ defineProps({
 </script>
 
 <template>
-  <v-list dense :prepend-gap="8" :indent="12" class="pt-3 sidebar-menu">
+  <v-list density="compact" color="primary" :prepend-gap="8" :indent="12" class="pa-3 sidebar-menu">
     <template v-for="(item,index) in menu" >
 
       <v-list-group
@@ -30,6 +30,7 @@ defineProps({
             v-bind="props"
             :prepend-icon="item.icon"
             :title="itemText(item)"
+            rounded="control"
           />
         </template>
 
@@ -39,6 +40,7 @@ defineProps({
           :to="child.link"
           :prepend-icon="child.icon"
           :title="itemText(child)"
+          rounded="control"
         />
 
       </v-list-group>
@@ -49,6 +51,7 @@ defineProps({
         :to="item.link" exact
         :prepend-icon="item.icon"
         :title="itemText(item)"
+        rounded="control"
         :key="`item-${index}`"
       />
 
@@ -59,6 +62,14 @@ defineProps({
 
 
 <style scoped>
+.sidebar-menu :deep(.v-list-item) {
+  border-inline-start: 3px solid transparent;
+}
+
+.sidebar-menu :deep(.v-list-item--active) {
+  border-inline-start-color: rgb(var(--v-theme-accent-foreground));
+}
+
 .sidebar-menu :deep(.v-list-item-title) {
   white-space: normal;
   overflow-wrap: anywhere;

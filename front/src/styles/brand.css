@@ -1,0 +1,70 @@
+@font-face {
+  font-family: Inter;
+  src: url('../assets/fonts/Inter-Latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+.brand-logo {
+  background-color: rgb(var(--v-logo-surface));
+  border: 1px solid rgb(var(--v-theme-border));
+}
+
+/* Drax Identity sets the login button and links to fixed Vuetify colors. */
+.brand-login #submit-button:not(:disabled) {
+  background-color: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary)) !important;
+}
+
+.brand-login #submit-button > .v-btn__underlay {
+  opacity: 0;
+}
+
+.brand-login a.v-btn {
+  color: rgb(var(--v-theme-primary)) !important;
+}
+
+.v-field:not(.v-field--disabled, .v-field--error) .v-field__outline {
+  --v-field-border-opacity: 1;
+  color: rgb(var(--v-theme-muted));
+}
+
+.v-field:is(.v-field--focused, :focus-within):not(.v-field--error) .v-field__outline {
+  --v-field-border-width: 2px;
+  color: rgb(var(--v-theme-primary));
+}
+
+.v-btn:focus-visible,
+.v-card:focus-visible,
+.v-card-item[tabindex]:focus-visible,
+.v-list-item:focus-visible,
+.v-selection-control:has(input:focus-visible) .v-selection-control__input {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.v-card-item[tabindex]:focus-visible {
+  outline-offset: -3px;
+}
+
+.v-dialog > .v-overlay__content > :is(.v-card, .v-sheet),
+.v-dialog > .v-overlay__content > form > :is(.v-card, .v-sheet) {
+  box-shadow: none;
+}
+
+.v-data-table .v-table__wrapper > table > thead > tr > th {
+  background-color: rgb(var(--v-theme-surface-variant));
+  color: rgb(var(--v-theme-on-surface-variant));
+}
+
+.v-alert--variant-tonal .v-alert__content {
+  color: rgb(var(--v-theme-on-surface));
+}
+
+@media (max-width: 599px) {
+  .v-app-bar .v-toolbar__content > .v-btn--icon {
+    width: 40px;
+    height: 40px;
+  }
+}

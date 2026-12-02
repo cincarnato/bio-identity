@@ -24,7 +24,7 @@ onMounted(() => {
   if (savedState) {
     try {
       expandedItems.value = JSON.parse(savedState);
-    } catch(e) {
+    } catch {
       // do nothing
     }
   }
@@ -57,11 +57,19 @@ const toggleItem = (text: string) => {
           :key="item.text"
           :value="isActive(item)"
         >
-          <v-card class="elevation-2 rounded-xl mb-6 bg-surface">
+          <v-card class="mb-6">
             <!-- Header Clickable / Toggle -->
-            <v-card-item class="pa-6 pb-4 cursor-pointer" @click="toggleItem(item.text)" style="cursor: pointer;">
+            <v-card-item
+              class="pa-6 pb-4 cursor-pointer"
+              role="button"
+              tabindex="0"
+              :aria-expanded="expandedItems[item.text] === true"
+              @click="toggleItem(item.text)"
+              @keydown.enter.prevent="toggleItem(item.text)"
+              @keydown.space.prevent="toggleItem(item.text)"
+            >
               <div class="d-flex align-center w-100">
-                <v-avatar color="primary" variant="tonal" size="56" class="mr-5">
+                <v-avatar color="secondary" size="56" class="mr-5">
                   <v-icon :icon="item.icon" size="28"></v-icon>
                 </v-avatar>
                 <div class="flex-grow-1">

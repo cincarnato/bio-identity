@@ -5,6 +5,7 @@ import Fonts from 'unplugin-fonts/vite'
 import Layouts from 'vite-plugin-vue-layouts-next'
 import Vue from '@vitejs/plugin-vue'
 import Vuetify, { transformAssetUrls } from 'vite-plugin-vuetify'
+import draxDashboardTheme from './build-plugins/drax-dashboard-theme'
 
 // Utilities
 import { defineConfig, searchForWorkspaceRoot } from 'vite'
@@ -30,6 +31,7 @@ export default defineConfig({
     outDir: '../out/public',
   },
   plugins: [
+    draxDashboardTheme(),
     Layouts(),
     AutoImport({
       imports: [

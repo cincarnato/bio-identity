@@ -5,6 +5,7 @@ import {useRouter} from "vue-router";
 import isoLogoTipo from '@/assets/IsoLogoTipo.png'
 import GoogleLogin from "@/modules/google/components/GoogleLogin.vue";
 
+defineProps<{identityEntry?: boolean}>()
 
 const router = useRouter()
 
@@ -19,21 +20,21 @@ function onLoginSuccess(){
   <v-container fluid class="fill-height">
 
     <v-row justify="center" align="center">
-      <v-col cols="12" sm="8" md="6" lg="5">
+      <v-col cols="12" sm="8" md="6" lg="5" class="brand-login">
         <v-img
           :src="isoLogoTipo"
           alt="Bio Identity"
           width="360"
           max-width="100%"
           :aspect-ratio="3"
-          class="mx-auto mb-8 bg-white rounded-lg"
+          class="brand-logo mx-auto mb-8 rounded-lg"
           eager
         />
 
 
-        <IdentityLogin @loginSuccess="onLoginSuccess" recovery register></IdentityLogin>
+        <IdentityLogin @loginSuccess="onLoginSuccess" recovery register />
 
-        <div class="d-flex justify-center mt-4 mb-2">
+        <div v-if="!identityEntry" class="d-flex justify-center mt-4 mb-2">
           <google-login @loginSuccess="onLoginSuccess"></google-login>
         </div>
 

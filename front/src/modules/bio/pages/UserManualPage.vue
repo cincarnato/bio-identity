@@ -42,7 +42,7 @@ onMounted(() => document.getElementById(window.location.hash.slice(1))?.scrollIn
   <v-container class="manual py-6 py-md-12">
     <header class="mb-6 mb-md-8">
       <h1 class="text-h4 font-weight-bold mb-4">{{ title }}</h1>
-      <v-btn :to="{name: 'PublicIdentityValidation'}" color="primary" variant="tonal">
+      <v-btn :to="{name: 'PublicIdentityValidation'}" color="primary" variant="flat">
         {{ t('bio.manual.openWeb') }}
       </v-btn>
     </header>
@@ -59,7 +59,7 @@ onMounted(() => document.getElementById(window.location.hash.slice(1))?.scrollIn
         </v-card>
       </v-col>
       <v-col cols="12" md="9">
-        <article class="manual-prose bg-surface border rounded pa-4 pa-sm-7 pa-lg-9" v-html="html"></article>
+        <article class="manual-prose bg-surface border rounded-lg pa-4 pa-sm-7 pa-lg-9" v-html="html"></article>
       </v-col>
     </v-row>
   </v-container>
@@ -119,7 +119,7 @@ onMounted(() => document.getElementById(window.location.hash.slice(1))?.scrollIn
 .manual-prose :deep(pre) {
   overflow-x: auto;
   padding: 0.9rem;
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  background: rgb(var(--v-theme-surface-variant));
   border-radius: 0.5rem;
 }
 
@@ -135,5 +135,10 @@ onMounted(() => document.getElementById(window.location.hash.slice(1))?.scrollIn
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   text-align: start;
   vertical-align: top;
+}
+
+.manual-prose :deep(th) {
+  background: rgb(var(--v-theme-surface-variant));
+  color: rgb(var(--v-theme-on-surface-variant));
 }
 </style>

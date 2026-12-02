@@ -4,11 +4,9 @@ import menu from '../menu'
 import {IdentityProfileAvatar, IdentityProfileDrawer, useAuth} from "@drax/identity-vue";
 import DarkMode from "../components/DarkMode/index.vue";
 import SidebarMenu from "../components/SidebarMenu/SidebarMenu.vue";
-import AnimatedBackground from "../components/AnimatedBackground/AnimatedBackground.vue";
 import {useRouter} from "vue-router";
 import { useDarkMode } from '../composables/useDarkMode.js'
 import NotificationButton from "../modules/base/components/NotificationButton.vue"
-import { DraxAgentButton} from "@drax/ai-vue";
 import isoLogoTipo from '@/assets/IsoLogoTipo.png'
 
 const {loadDarkMode} = useDarkMode()
@@ -28,13 +26,13 @@ const {isAuthenticated} = useAuth()
 
 <template>
   <v-app>
-    <v-navigation-drawer v-model="drawer" :width="328" temporary>
+    <v-navigation-drawer v-model="drawer" :width="328" border="e" temporary>
       <sidebar-menu :menu="menu"></sidebar-menu>
     </v-navigation-drawer>
-    <v-app-bar v-if="isAuthenticated()" >
-      <v-app-bar-nav-icon v-model="menu" @click="drawer=!drawer"/>
+    <v-app-bar v-if="isAuthenticated()" class="border-b">
+      <v-app-bar-nav-icon :aria-label="$t('shell.navigation')" :aria-expanded="drawer" @click="drawer=!drawer" />
       <slot name="toolbar-left">
-        <v-btn icon @click="push({name:'Root'})">
+        <v-btn icon :aria-label="$t('shell.home')" @click="push({name:'Root'})">
           <v-icon>mdi-home</v-icon>
         </v-btn>
         <v-app-bar-title class="ms-1 ms-sm-3">
@@ -44,22 +42,21 @@ const {isAuthenticated} = useAuth()
             width="144"
             max-width="100%"
             :aspect-ratio="3"
-            class="bg-white rounded"
+            class="brand-logo rounded-control"
             eager
           />
         </v-app-bar-title>
       </slot>
-      <v-spacer></v-spacer>
+      <v-spacer v-if="$slots['toolbar-left']" />
       <slot name="toolbar-right"></slot>
       <dark-mode></dark-mode>
-      <drax-agent-button></drax-agent-button>
-      <notification-button class="mr-2"></notification-button>
-      <identity-profile-avatar class="cursor-pointer" @click="profileDrawer = !profileDrawer"></identity-profile-avatar>
+      <notification-button class="mr-1 mr-sm-2"></notification-button>
+      <v-btn icon :aria-label="$t('shell.profile')" :aria-expanded="profileDrawer" @click="profileDrawer = !profileDrawer">
+        <identity-profile-avatar :avatar-size="40" />
+      </v-btn>
     </v-app-bar>
 
     <identity-profile-drawer v-if="isAuthenticated()" v-model="profileDrawer" ></identity-profile-drawer>
-
-    <animated-background></animated-background>
 
     <v-main>
       <router-view/>
