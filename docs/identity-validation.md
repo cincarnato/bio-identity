@@ -84,6 +84,8 @@ Cada POST aceptado crea una transacción. Esta versión no implementa `Idempoten
 
 Cada intento incluye autenticación y validación facial. Los errores del proveedor tienen etapa, código, estado HTTP y clasificación. Los reintentos respetan el mayor valor entre el intervalo configurado y `Retry-After`. Tras un error de red posterior al envío, RENAPER podría haber procesado la solicitud. El contrato disponible no establece una clave de idempotencia del proveedor.
 
+El flujo requiere `RENAPER_MIN_SCORE` y `RENAPER_PAD_PASS` configurados según el convenio de RENAPER. La validación es positiva cuando el score alcanza el umbral y el resultado PAD coincide con el valor configurado (`POSITIVO` o `NEGATIVO`). Los HTTP `401` y `412` terminan el intento como errores permanentes.
+
 El worker usa actualizaciones atómicas de MongoDB con tokens de bloqueo. La duración máxima de una llamada se limita por el plazo restante. En el despliegue standalone, si una caída interrumpe la escritura de un intento reservado, el siguiente worker conserva el número y reconcilia el historial. Una transición ya confirmada deja un marcador para finalizar la auditoría sin repetir la llamada externa. El resultado terminal y la notificación se guardan en la transición de la transacción. La ejecución externa puede repetirse si el proceso cae antes de esa escritura.
 
 ## Webhooks
@@ -132,7 +134,7 @@ Las instancias Fastify ejecutan los workers de validación, expiración, auditor
 | `BIO_WORKER_CONCURRENCY` | Concurrencia por worker e instancia | 4 |
 | `BIO_ATTEMPT_TIMEOUT_MS` | Plazo máximo total de una ejecución RENAPER | 25 000 |
 | `BIO_WEBHOOK_TIMEOUT_MS` | Timeout de entrega | 10 000 |
-| `BIO_PHOTO_MAX_BYTES` | Tamaño máximo del JPEG decodificado | 2 000 000 |
+| `BIO_PHOTO_MAX_BYTES` | Tamaño máximo del JPEG decodificado, con tope RENAPER de 2 MiB | 2 097 152 |
 | `BIO_PHOTO_RETENTION_SECONDS` | Tiempo de conservación después de finalizar | 86 400 |
 | `BIO_INPUT_RETENTION_SECONDS` | Tiempo de conservación de datos personales después de finalizar | requiere decisión |
 | `BIO_PUBLIC_RATE_PER_MINUTE` | Peticiones públicas por IP e instancia | 30 |

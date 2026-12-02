@@ -6,14 +6,11 @@ const validationUrl = 'https://renaper.example.test/validacion';
 const username = 'operador+pruebas@example.test';
 const password = 'clave&más=un+espacio %';
 const input: FacialValidationInput = {
-    documentNumber: '00123456',
-    idTramite: '00012345678',
-    gender: 'F',
-    birthDate: '1990-01-31',
-    name: 'Ana',
-    lastName: 'Pérez',
-    foto: '/9j/2Q==',
+    dni: '00123456',
+    sexo: 'F',
+    fotoBase64: '/9j/2Q==',
 };
+const cotejo = {score: 0.97, mensaje: 'SuccessProbing - PAD: POSITIVO'};
 
 describe('RenaperProvider', () => {
     const fetchMock = vi.fn<typeof fetch>();
@@ -37,17 +34,12 @@ describe('RenaperProvider', () => {
     it('autentica con un formulario y envía la validación con un token Bearer', async () => {
         const timeout = vi.spyOn(AbortSignal, 'timeout');
         const result = {
-            valid: true,
-            score: 0.97,
-            code: 'OK',
-            message: 'Identidad validada',
-            validationId: 'validation-1',
-            entityId: 'entity-1',
-            status: 'completed',
-            additionalField: 'valor del servicio',
+            ...cotejo,
+            pad_codigo_error: 0,
+            detalle: 'Cotejo completado',
         };
-        fetchMock.mockResolvedValueOnce(Response.json({data: {token: 'token-de-prueba'}}));
-        fetchMock.mockResolvedValueOnce(Response.json({data: result}));
+        fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({data: {token: 'token-de-prueba'}})));
+        fetchMock.mockResolvedValueOnce(Response.json(JSON.stringify({data: {...result, score: '0.97'}})));
 
         await expect(new RenaperProvider().validateFacial(input)).resolves.toEqual(result);
 
@@ -79,13 +71,13 @@ describe('RenaperProvider', () => {
         expect(timeout.mock.calls).toEqual([[10_000], [10_000]]);
     });
 
-    it('preserva un rechazo con score 0 y solicita otro token en cada llamada', async () => {
+    it('preserva un score de 0 y solicita otro token en cada llamada', async () => {
         const info = vi.spyOn(console, 'info').mockImplementation(() => {});
         const provider = new RenaperProvider();
-        const rejected = {valid: false, score: 0, code: 'NO_MATCH', message: 'Sin coincidencia'};
+        const rejected = {score: 0, mensaje: 'SuccessProbing - PAD: NEGATIVO'};
         fetchMock.mockResolvedValueOnce(Response.json({token: 'primer-token'}));
         fetchMock.mockResolvedValueOnce(Response.json(rejected));
-        fetchMock.mockResolvedValueOnce(Response.json({token: 'segundo-token'}));
+        fetchMock.mockResolvedValueOnce(new Response('  segundo-token\n'));
         fetchMock.mockResolvedValueOnce(Response.json({...rejected, data: null}));
 
         await expect(provider.validateFacial(input)).resolves.toEqual(rejected);
@@ -94,7 +86,7 @@ describe('RenaperProvider', () => {
         expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('Authorization')).toBe('Bearer primer-token');
         expect(new Headers(fetchMock.mock.calls[3][1]?.headers).get('Authorization')).toBe('Bearer segundo-token');
         expect(JSON.parse(info.mock.calls[1][0])).toMatchObject({
-            stage: 'VALIDATE_FACIAL', outcome: 'NOT_VALIDATED', httpStatus: 200, valid: false, score: 0, providerCode: 'NO_MATCH',
+            stage: 'VALIDATE_FACIAL', outcome: 'SUCCESS', httpStatus: 200, score: 0, providerMessage: rejected.mensaje,
         });
     });
 
@@ -119,8 +111,41 @@ describe('RenaperProvider', () => {
     it('rechaza una autenticación exitosa sin un token utilizable', async () => {
         fetchMock.mockResolvedValueOnce(Response.json({token: '   ', data: {token: ''}}));
 
-        await expect(new RenaperProvider().authenticate())
-            .rejects.toThrow('RENAPER authenticate no devolvió un token válido');
+        await expect(new RenaperProvider().getToken())
+            .rejects.toMatchObject({message: 'RENAPER authenticate no devolvió un token válido', stage: 'AUTHENTICATE'});
+    });
+
+    it('clasifica el HTTP 401 del cotejo como autenticación rechazada', async () => {
+        fetchMock.mockResolvedValueOnce(new Response('token-de-prueba'));
+        fetchMock.mockResolvedValueOnce(new Response('Token rechazado', {status: 401}));
+
+        await expect(new RenaperProvider().validateFacial(input)).rejects.toMatchObject({
+            stage: 'VALIDATE_FACIAL', errorCode: 'AUTH_REJECTED', httpStatus: 401, retryable: false,
+        });
+    });
+
+    it.each([
+        [new Response('DNI inválido', {status: 412}), 'DNI inválido'],
+        [Response.json({data: {mensaje: ['DNI inválido', 'Sexo inválido']}}, {status: 412}), ['DNI inválido', 'Sexo inválido']],
+    ])('conserva el mensaje HTTP 412 como string o array', async (reply, providerMessage) => {
+        fetchMock.mockResolvedValueOnce(Response.json({token: 'token-de-prueba'}));
+        fetchMock.mockResolvedValueOnce(reply);
+
+        await expect(new RenaperProvider().validateFacial(input)).rejects.toMatchObject({
+            errorCode: 'INVALID_FIELDS', httpStatus: 412, retryable: false, providerDetails: {providerMessage},
+        });
+    });
+
+    it('aplica el límite de 2 MiB a la foto decodificada antes de autenticar', async () => {
+        const max = 2 * 1024 * 1024;
+        const provider = new RenaperProvider();
+        const foto = (size: number) => Buffer.alloc(size).toString('base64');
+        await expect(provider.validateFacial({...input, fotoBase64: foto(max + 1)}))
+            .rejects.toMatchObject({errorCode: 'INVALID_INPUT'});
+        expect(fetchMock).not.toHaveBeenCalled();
+        fetchMock.mockResolvedValueOnce(new Response('token-de-prueba'));
+        fetchMock.mockResolvedValueOnce(Response.json(cotejo));
+        await expect(provider.validateFacial({...input, fotoBase64: foto(max)})).resolves.toEqual(cotejo);
     });
 
     it('informa el fallo HTTP de validación con el código del servicio', async () => {
@@ -133,7 +158,7 @@ describe('RenaperProvider', () => {
 
     it('omite un código HTTP que repite un dato de la solicitud', async () => {
         fetchMock.mockResolvedValueOnce(Response.json({token: 'token-de-prueba'}));
-        fetchMock.mockResolvedValueOnce(Response.json({code: input.documentNumber, ...input}, {status: 400}));
+        fetchMock.mockResolvedValueOnce(Response.json({code: input.dni, ...input}, {status: 400}));
 
         await expect(new RenaperProvider().validateFacial(input)).rejects.toThrow(/^RENAPER validateFacial HTTP 400$/);
     });
@@ -141,8 +166,8 @@ describe('RenaperProvider', () => {
     it('conserva el estado HTTP cuando el cuerpo del error no es JSON', async () => {
         fetchMock.mockResolvedValueOnce(new Response('<html>Servicio no disponible</html>', {status: 502}));
 
-        await expect(new RenaperProvider().authenticate()).rejects.toMatchObject({
-            message: 'RENAPER authenticate HTTP 502', httpStatus: 502, cause: expect.any(SyntaxError),
+        await expect(new RenaperProvider().getToken()).rejects.toMatchObject({
+            message: 'RENAPER authenticate HTTP 502', httpStatus: 502, retryable: true, cause: expect.any(SyntaxError),
         });
     });
 
@@ -150,18 +175,18 @@ describe('RenaperProvider', () => {
         const cause = new Error('Connection refused');
         fetchMock.mockRejectedValueOnce(cause);
 
-        await expect(new RenaperProvider().authenticate()).rejects.toMatchObject({errorCode: 'NETWORK_ERROR', cause});
+        await expect(new RenaperProvider().getToken()).rejects.toMatchObject({errorCode: 'NETWORK_ERROR', cause});
     });
 
     it('rechaza un JSON inválido sin incluir el cuerpo de la respuesta en el error', async () => {
         fetchMock.mockResolvedValueOnce(Response.json({token: 'token-de-prueba'}));
-        fetchMock.mockResolvedValueOnce(new Response(`${input.documentNumber} ${input.foto}`));
+        fetchMock.mockResolvedValueOnce(new Response(`${input.dni} ${input.fotoBase64}`));
 
         await expect(new RenaperProvider().validateFacial(input))
             .rejects.toThrow(/^RENAPER validateFacial devolvió JSON inválido$/);
     });
 
-    it.each([{score: 0}, {valid: 'false', score: 0}])('rechaza una respuesta sin valid booleano (%j)', async (body) => {
+    it.each([{score: 0}, {...cotejo, score: ''}, {...cotejo, score: true}])('rechaza una respuesta sin score o mensaje utilizable (%j)', async (body) => {
         fetchMock.mockResolvedValueOnce(Response.json({token: 'token-de-prueba'}));
         fetchMock.mockResolvedValueOnce(Response.json({data: body}));
 
@@ -175,8 +200,8 @@ describe('RenaperProvider', () => {
         const timeout = vi.spyOn(AbortSignal, 'timeout')
             .mockReturnValueOnce(new AbortController().signal)
             .mockReturnValueOnce(controller.signal);
-        const response = Response.json({valid: true});
-        vi.spyOn(response, 'json').mockImplementationOnce(async () => {
+        const response = Response.json(cotejo);
+        vi.spyOn(response, 'text').mockImplementationOnce(async () => {
             controller.abort();
             throw controller.signal.reason;
         });

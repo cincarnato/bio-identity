@@ -6,7 +6,7 @@ import {reportError, withErrorCause} from '../../../utils/ErrorLogging.js';
 import {bioConfig} from '../config/BioConfig.js';
 import ValidationAttemptServiceFactory from '../factory/services/ValidationAttemptServiceFactory.js';
 import type {IIdentityValidation, IIdentityValidationCreate, IIdentityValidationUpdate, ValidationSource} from '../interfaces/IIdentityValidation.js';
-import {facialValidationInputSchema, RenaperError, RenaperProvider} from '../provider/RenaperProvider.js';
+import {RenaperError, RenaperProvider} from '../provider/RenaperProvider.js';
 import type IdentityValidationMongoRepository from '../repository/mongo/IdentityValidationMongoRepository.js';
 import type {Scope} from '../repository/mongo/IdentityValidationMongoRepository.js';
 import {IdentityValidationCreateSchema, IdentityValidationSchema, IdentityValidationUpdateSchema, ValidationInputSchema} from '../schemas/IdentityValidationSchema.js';
@@ -16,14 +16,19 @@ import {assertTenantValidation, tenantValidationConfig} from './IdentityValidati
 import type {IIdentityValidationTenantConfig} from '../interfaces/IIdentityValidationTenantConfig.js';
 
 const documentNumberSchema = z.string().regex(/^\d{1,32}$/);
-const submissionSchema = facialValidationInputSchema.extend({
+const privateInputSchema = ValidationInputSchema.omit({photoRef: true});
+const submissionSchema = privateInputSchema.extend({
     documentNumber: documentNumberSchema,
     idTramite: z.string().regex(/^\d{1,32}$/),
     name: z.string().trim().min(1).max(150),
     lastName: z.string().trim().min(1).max(150),
+    foto: z.base64().min(1),
 }).strict();
 
-const privateInputSchema = ValidationInputSchema.omit({photoRef: true});
+const decisionConfigSchema = z.object({
+    RENAPER_MIN_SCORE: z.string().trim().min(1).pipe(z.coerce.number<string>().positive()),
+    RENAPER_PAD_PASS: z.enum(['POSITIVO', 'NEGATIVO']),
+});
 const terminal = (status: string) => ['COMPLETED', 'FAILED', 'EXPIRED'].includes(status);
 type Clock = () => Date;
 
@@ -159,31 +164,43 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         let result: IIdentityValidation['result'];
         let failure: RenaperError | undefined;
         let input: ReturnType<IdentityValidationService['readPrivateInput']>;
-        let foto: string;
+        let fotoBase64: string;
         let provider: RenaperProvider | undefined;
         try {
             input = this.readPrivateInput(reserved);
             const ref = reserved.photoRef ?? reserved.input?.photoRef;
             if (!input || !ref) throw new RenaperError('validateFacial', 'MISSING_INPUT', 'faltan datos de la operación', false);
-            foto = (await readPhoto(ref, scope.transactionId)).toString('base64');
+            fotoBase64 = (await readPhoto(ref, scope.transactionId)).toString('base64');
             const remaining = reserved.expiresAt.getTime() - this.clock().getTime();
             if (remaining <= 0 || !(await this.validations.owns(scope, token, this.clock()))) return;
+            const decision = decisionConfigSchema.safeParse(process.env);
+            if (!decision.success) {
+                const fields = decision.error.issues.map(issue => issue.path.join('.')).join(', ');
+                throw new RenaperError('validateFacial', 'INVALID_CONFIGURATION', `configuración inválida (${fields})`, false);
+            }
             provider = this.provider();
             const response = await provider.validateFacial({
-                ...input, foto,
+                dni: input.documentNumber, sexo: input.gender, fotoBase64,
             }, AbortSignal.timeout(Math.min(options.BIO_ATTEMPT_TIMEOUT_MS, remaining)), {
-                transactionId: scope.transactionId, attemptNumber,
+                transactionId: scope.transactionId, attemptNumber, sensitive: Object.values(input),
             });
-            result = {valid: response.valid, score: response.score};
+            const pad = /^SuccessProbing\s*-\s*PAD\s*:\s*(POSITIVO|NEGATIVO)$/i.exec(response.mensaje)?.[1].toUpperCase();
+            if (!pad) {
+                throw new RenaperError('validateFacial', 'UNRECOGNIZED_PAD', 'devolvió un resultado PAD que no se pudo interpretar', true, 200);
+            }
+            result = {
+                valid: pad === decision.data.RENAPER_PAD_PASS && response.score >= decision.data.RENAPER_MIN_SCORE,
+                score: response.score,
+            };
         } catch (error) {
             failure = error instanceof RenaperError
                 ? error
                 : withErrorCause(new RenaperError('validateFacial', 'LOCAL_PROCESSING_ERROR', 'falló el acceso a los datos privados', true), error);
-            if (!provider || !(error instanceof RenaperError)) {
+            if (!provider || !(error instanceof RenaperError) || failure.errorCode === 'UNRECOGNIZED_PAD') {
                 reportError('Falló el intento de validación con RENAPER.', failure, {
                     time: this.clock().toISOString(), module: 'bio', transactionId: scope.transactionId, attemptNumber,
                     stage: failure.stage, outcome: 'ERROR', errorCode: failure.errorCode, retryable: failure.retryable,
-                }, [...Object.values(input ?? {}), foto]);
+                }, [...Object.values(input ?? {}), fotoBase64]);
             }
         }
 

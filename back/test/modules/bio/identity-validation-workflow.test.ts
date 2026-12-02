@@ -9,7 +9,7 @@ import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {installHttpErrorLogging, withErrorCause} from '../../../src/utils/ErrorLogging.js';
 import {IdentityValidationModel} from '../../../src/modules/bio/models/IdentityValidationModel.js';
 import {ValidationAttemptModel} from '../../../src/modules/bio/models/ValidationAttemptModel.js';
-import {RenaperProvider, RenaperError} from '../../../src/modules/bio/provider/RenaperProvider.js';
+import {RenaperProvider, RenaperError, type FacialValidationResult} from '../../../src/modules/bio/provider/RenaperProvider.js';
 import IdentityValidationMongoRepository from '../../../src/modules/bio/repository/mongo/IdentityValidationMongoRepository.js';
 import {IdentityValidationService} from '../../../src/modules/bio/services/IdentityValidationService.js';
 import {IdentityValidationWebhookService, signWebhook} from '../../../src/modules/bio/services/IdentityValidationWebhookService.js';
@@ -27,6 +27,8 @@ import MongoInMemory from '../../setup/MongoInMemory.js';
 const photo = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCQkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAACAAIDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAVAQEBAAAAAAAAAAAAAAAAAAAHCf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ADoDFU3/2Q==';
 const input = {documentNumber: '00010023', idTramite: '000300403', gender: 'F' as const,
     birthDate: '1980-01-02', name: 'Prueba', lastName: 'Facial', foto: photo};
+const matchingPhoto = {score: 98, mensaje: 'SuccessProbing - PAD: POSITIVO'};
+const rejectedPad = {...matchingPhoto, mensaje: 'SuccessProbing - PAD: NEGATIVO'};
 const path = '/api/identity-validations';
 const publicPath = '/api/public/identity-validations';
 const pending = <T>() => {
@@ -63,6 +65,8 @@ describe('Bio validation workflow', () => {
         vi.stubEnv('RENAPER_PASSWORD', 'mock-secret');
         vi.stubEnv('RENAPER_AUTH_URL', 'https://renaper.example.test/token');
         vi.stubEnv('RENAPER_FACIAL_VALIDATION_URL', 'https://renaper.example.test/photo');
+        vi.stubEnv('RENAPER_MIN_SCORE', '80');
+        vi.stubEnv('RENAPER_PAD_PASS', 'POSITIVO');
         LoadCommonConfigFromEnv();
         await db.connect();
         await Promise.all([IdentityValidationModel.init(), ValidationAttemptModel.init()]);
@@ -105,14 +109,13 @@ describe('Bio validation workflow', () => {
         vi.unstubAllEnvs();
     });
 
-    it('returns 200 for a negative result without fabricating a score and restricts polling and verification', async () => {
-        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: false});
+    it('returns 200 for a negative PAD result and restricts polling and verification', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue(rejectedPad);
         const headers = {'x-test-tenant': tenant};
         const submission = await server.inject({method: 'POST', url: path, payload: input, headers});
         expect(submission.statusCode, submission.body).toBe(200);
         const result = submission.json();
-        expect(result).toMatchObject({status: 'COMPLETED', result: {valid: false}});
-        expect(result.result).not.toHaveProperty('score');
+        expect(result).toMatchObject({status: 'COMPLETED', result: {valid: false, score: rejectedPad.score}});
         expect(provider).toHaveBeenCalledOnce();
         const poll = submission.headers.location.toString();
         expect((await server.inject({url: poll, headers})).json()).toEqual(result);
@@ -140,7 +143,7 @@ describe('Bio validation workflow', () => {
     });
 
     it('lists and previews the photos from both entry points through File', async () => {
-        vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: true});
+        vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue(matchingPhoto);
         const headers = {'x-test-tenant': tenant};
         for (const [url, payload] of [
             [path, input],
@@ -314,11 +317,53 @@ describe('Bio validation workflow', () => {
         for (const secret of [token, input.documentNumber, input.name, input.foto]) expect(logged).not.toContain(secret);
     });
 
+    it.each([[80, true], [79, false]])('completes a direct RENAPER request with score %i and valid %s', async (score, valid) => {
+        const fetchMock = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(new Response('renaper-token'))
+            .mockResolvedValueOnce(Response.json({data: {...matchingPhoto, score}}));
+        const headers = {'x-test-tenant': tenant};
+        const response = await server.inject({method: 'POST', url: path, headers, payload: input});
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({status: 'COMPLETED', result: {valid, score}});
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(fetchMock.mock.calls[1][1]?.body).toBe(JSON.stringify({dni: input.documentNumber, sexo: input.gender, fotoBase64: photo}));
+    });
+
+    it('retains RENAPER field errors in the attempt and completes it without retrying', async () => {
+        const fetchMock = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(new Response('renaper-token'))
+            .mockResolvedValueOnce(Response.json({mensaje: ['DNI inválido', 'Sexo inválido']}, {status: 412}));
+        const validation = await scoped().service().submit(tenant, 'API', input);
+
+        expect(validation).toMatchObject({status: 'FAILED', attemptCount: 1});
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(await ValidationAttemptModel.findOne({identityValidation: validation._id}).lean()).toMatchObject({
+            stage: 'VALIDATE_FACIAL', status: 'PERMANENT_ERROR', httpStatus: 412, errorCode: 'INVALID_FIELDS',
+            errorMessage: expect.stringContaining('DNI inválido, Sexo inválido'),
+        });
+    });
+
+    it('does not send the photo if the approval threshold is missing', async () => {
+        vi.stubEnv('RENAPER_MIN_SCORE', '');
+        const fetchMock = vi.spyOn(globalThis, 'fetch');
+        try {
+            const validation = await scoped().service().submit(tenant, 'API', input);
+            expect(validation.status).toBe('FAILED');
+            expect(fetchMock).not.toHaveBeenCalled();
+            expect(await ValidationAttemptModel.findOne({identityValidation: validation._id}).lean()).toMatchObject({
+                stage: 'VALIDATE_FACIAL', status: 'PERMANENT_ERROR', errorCode: 'INVALID_CONFIGURATION',
+            });
+        } finally {
+            vi.stubEnv('RENAPER_MIN_SCORE', '80');
+        }
+    });
+
     it('survives a service restart, respects Retry-After and lets only one worker acquire a due retry', async () => {
         const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial')
             .mockRejectedValueOnce(new RenaperError('authenticate', 'TIMEOUT', 'falló la conexión', true))
             .mockRejectedValueOnce(new RenaperError('validateFacial', 'HTTP_ERROR', 'HTTP 429', true, 429, 6000))
-            .mockResolvedValueOnce({valid: true, score: 98});
+            .mockResolvedValueOnce(matchingPhoto);
         const timeline = scoped();
         const initial = await timeline.service().submit(tenant, 'API', input);
         const scope = {tenant, transactionId: initial.transactionId};
@@ -337,7 +382,7 @@ describe('Bio validation workflow', () => {
     });
 
     it('recovers an interrupted audit write without redoing a validation with a committed outcome', async () => {
-        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: true, score: 80});
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({...matchingPhoto, score: 80});
         const logged = vi.spyOn(console, 'error');
         vi.spyOn(ValidationAttemptServiceFactory.instance, 'finish').mockRejectedValueOnce(new Error('database paused'));
         const timeline = scoped();
@@ -352,7 +397,7 @@ describe('Bio validation workflow', () => {
     });
 
     it('returns 202 while an immediate attempt is running and supports public polling to a result', async () => {
-        const result = pending<{valid: boolean; score: number}>();
+        const result = pending<FacialValidationResult>();
         const entered = pending<void>();
         vi.stubEnv('BIO_HTTP_BUDGET_MS', '80');
         vi.spyOn(RenaperProvider.prototype, 'validateFacial')
@@ -364,14 +409,14 @@ describe('Bio validation workflow', () => {
             expect(response.statusCode).toBe(202);
             const body = response.json();
             expect(body.status).toBe('PROCESSING');
-            result.resolve({valid: true, score: 91});
+            result.resolve({...matchingPhoto, score: 91});
             const url = publicPath + '/' + body.transactionId;
             await vi.waitFor(async () => {
                 const poll = await server.inject({url, headers: {'x-validation-token': body.consultationToken}});
                 expect(poll.json()).toEqual({transactionId: body.transactionId, status: 'COMPLETED', valid: true});
             });
         } finally {
-            result.resolve({valid: true, score: 91});
+            result.resolve({...matchingPhoto, score: 91});
             delete process.env.BIO_HTTP_BUDGET_MS;
         }
     });
@@ -383,15 +428,15 @@ describe('Bio validation workflow', () => {
         const created = await timeline.service().submit(tenant, 'API', input);
         const scope = {tenant, transactionId: created.transactionId};
         timeline.advance(2);
-        const oldProvider = pending<{valid: boolean}>();
+        const oldProvider = pending<FacialValidationResult>();
         const entered = pending<void>();
         provider.mockImplementationOnce(() => {entered.resolve(); return oldProvider.promise;})
-            .mockResolvedValueOnce({valid: false});
+            .mockResolvedValueOnce(rejectedPad);
         const oldWorker = timeline.service().process(scope);
         await entered.promise;
         timeline.advance(60);
         await timeline.service().process(scope);
-        oldProvider.resolve({valid: true});
+        oldProvider.resolve(matchingPhoto);
         await oldWorker;
         const final = await timeline.service().findTransaction(scope);
         expect(final).toMatchObject({status: 'COMPLETED', result: {valid: false}, attemptCount: 3});
@@ -423,7 +468,7 @@ describe('Bio validation workflow', () => {
     });
 
     it('signs and retries webhooks independently and reuses the event ID under concurrency', async () => {
-        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: true});
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue(matchingPhoto);
         const timeline = scoped();
         const created = await timeline.service().submit(tenant, 'WEB', input);
         expect(created.webhookStatus).toBe('PENDING');
