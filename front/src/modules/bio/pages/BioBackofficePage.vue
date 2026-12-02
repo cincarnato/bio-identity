@@ -2,8 +2,9 @@
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useAuth, useAuthStore, useTenant} from '@drax/identity-vue'
 import {useI18n} from 'vue-i18n'
+import BioInvitationLink from '../components/BioInvitationLink.vue'
 import BioStatusChip from '../components/BioStatusChip.vue'
-import {bioProvider, type BioAttempt, type BioRecord, type BioTenant} from '../providers/BioProvider'
+import {bioProvider, type BioAttempt, type BioInvitation, type BioRecord, type BioTenant} from '../providers/BioProvider'
 
 const {t} = useI18n()
 const {hasPermission} = useAuth()
@@ -12,9 +13,15 @@ const tenants = ref<BioTenant[]>([])
 const mayViewAll = computed(() => !auth.authUser?.tenant && hasPermission('identityvalidation:viewAllTenants'))
 const mayViewSensitive = computed(() => hasPermission('identityvalidation:viewSensitive'))
 const mayViewAttempts = computed(() => hasPermission('validationattempt:view'))
+const mayCreateInvitation = computed(() => !!auth.authUser?.tenant && hasPermission('identityvalidation:submit'))
 const data = ref<BioRecord[]>([])
 const detail = ref<BioRecord>()
 const detailOpen = ref(false)
+const detailInvitation = ref<BioInvitation>()
+const invitation = ref<BioInvitation>()
+const invitationOpen = ref(false)
+const creatingInvitation = ref(false)
+const invitationError = ref('')
 const attempts = ref<BioAttempt[]>([])
 const totalAttempts = ref(0)
 const attemptPage = ref(1)
@@ -25,8 +32,9 @@ const busy = ref(false)
 const detailBusy = ref(false)
 const error = ref('')
 const detailError = ref('')
-const filters = reactive({transactionId: '', tenant: '', documentNumber: '', source: '', status: '', valid: '', webhookStatus: '', from: '', to: ''})
-const statuses = ['PENDING','PROCESSING','COMPLETED','FAILED','EXPIRED']
+const emptyFilters = {transactionId: '', tenant: '', documentNumber: '', source: '', status: '', valid: '', webhookStatus: '', from: '', to: ''}
+const filters = reactive({...emptyFilters})
+const statuses = ['WAITING_SUBMISSION','PENDING','PROCESSING','COMPLETED','FAILED','EXPIRED']
 const webhookStatuses = ['NOT_REQUIRED','WAITING_RESULT','PENDING','DELIVERED','FAILED']
 const dates = ['createdAt','lastAttemptAt','nextAttemptAt','expiresAt','completedAt','webhookNextAttemptAt','webhookExpiresAt','webhookNotifiedAt'] as const
 const {fetchTenant} = useTenant()
@@ -75,11 +83,35 @@ async function loadAttempts(id: string, version = detailVersion) {
   }
 }
 
+async function createInvitation() {
+  if (creatingInvitation.value) return
+  invitationOpen.value = true
+  creatingInvitation.value = true
+  invitation.value = undefined
+  invitationError.value = ''
+  try {
+    invitation.value = await bioProvider.createInvitation()
+    void load()
+  } catch {
+    invitationError.value = t('bio.invitation.createError')
+  } finally {
+    creatingInvitation.value = false
+  }
+}
+
+function checkInvitationStatus(transactionId: string) {
+  Object.assign(filters, emptyFilters, {transactionId})
+  page.value = 1
+  invitationOpen.value = false
+  void load()
+}
+
 async function open(id: string) {
   const version = ++detailVersion
   detailOpen.value = true
   detailBusy.value = true
   detail.value = undefined
+  detailInvitation.value = undefined
   detailError.value = ''
   attempts.value = []
   totalAttempts.value = 0
@@ -88,6 +120,16 @@ async function open(id: string) {
     const item = await bioProvider.detail(id)
     if (version !== detailVersion) return
     detail.value = item
+    if (item.status === 'WAITING_SUBMISSION' && mayCreateInvitation.value) {
+      const link = await bioProvider.invitation(item.transactionId)
+      if (version !== detailVersion) return
+      detailInvitation.value = link
+      if (link.status !== item.status) {
+        const updated = await bioProvider.detail(id)
+        if (version !== detailVersion) return
+        detail.value = updated
+      }
+    }
     if (mayViewAttempts.value) await loadAttempts(id, version)
   } catch {
     if (version === detailVersion) detailError.value = t('bio.networkError')
@@ -103,7 +145,12 @@ onMounted(async () => {
 
 <template>
   <v-container fluid class="py-6">
-    <h1 class="text-h4 mb-5">{{ t('bio.backofficeTitle') }}</h1>
+    <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-5">
+      <h1 class="text-h4">{{ t('bio.backofficeTitle') }}</h1>
+      <v-btn v-if="mayCreateInvitation" color="primary" prepend-icon="mdi-link-plus" @click="createInvitation">
+        {{ t('bio.invitation.create') }}
+      </v-btn>
+    </div>
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
     <v-card class="pa-4 mb-4" variant="outlined">
       <v-form @submit.prevent="page = 1; load()">
@@ -140,6 +187,8 @@ onMounted(async () => {
           <v-progress-linear v-if="detailBusy" indeterminate />
           <v-alert v-if="detailError" type="error" variant="tonal">{{ detailError }}</v-alert>
           <template v-if="detail">
+            <BioInvitationLink v-if="detailInvitation?.validationUrl" :url="detailInvitation.validationUrl"
+                               :qr-code-data-url="detailInvitation.qrCodeDataUrl" />
             <v-row dense class="mb-4">
               <v-col cols="12" sm="6"><strong>{{ t('bio.transaction') }}</strong><div class="text-break">{{ detail.transactionId }}</div></v-col>
               <v-col cols="12" sm="6"><strong>{{ t('bio.tenant') }}</strong><div>{{ detail.tenant.name }}</div></v-col>
@@ -163,6 +212,27 @@ onMounted(async () => {
           </template>
         </v-card-text>
         <v-card-actions><v-spacer /><v-btn @click="detailOpen = false">{{ t('bio.close') }}</v-btn></v-card-actions>
+      </v-card>
+    </v-dialog>
+    <v-dialog v-model="invitationOpen" :persistent="creatingInvitation" max-width="600" scrollable>
+      <v-card :title="t('bio.invitation.title')">
+        <v-card-text>
+          <v-progress-linear v-if="creatingInvitation" indeterminate />
+          <v-alert v-if="invitationError" type="error" variant="tonal">{{ invitationError }}</v-alert>
+          <template v-if="invitation">
+            <p class="text-body-2 mb-2 text-break">{{ t('bio.transaction') }} {{ invitation.transactionId }}</p>
+            <p class="text-body-2 mb-4">{{ t('bio.invitation.expires', {date: date(invitation.expiresAt)}) }}</p>
+            <BioInvitationLink v-if="invitation.validationUrl" :url="invitation.validationUrl"
+                               :qr-code-data-url="invitation.qrCodeDataUrl" />
+          </template>
+        </v-card-text>
+        <v-card-actions>
+          <v-btn v-if="invitation" color="primary" @click="checkInvitationStatus(invitation.transactionId)">
+            {{ t('bio.invitation.checkStatus') }}
+          </v-btn>
+          <v-spacer />
+          <v-btn :disabled="creatingInvitation" @click="invitationOpen = false">{{ t('bio.close') }}</v-btn>
+        </v-card-actions>
       </v-card>
     </v-dialog>
   </v-container>

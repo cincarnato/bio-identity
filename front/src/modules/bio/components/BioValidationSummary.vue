@@ -37,7 +37,7 @@ const cards = computed(() => {
     {key: 'completed', icon: 'mdi-check-circle-outline', color: 'success',
       value: counts && (counts.COMPLETED ?? 0)},
     {key: 'inProgress', icon: 'mdi-progress-clock', color: 'info',
-      value: counts && ((counts.PENDING ?? 0) + (counts.PROCESSING ?? 0))},
+      value: counts && ((counts.WAITING_SUBMISSION ?? 0) + (counts.PENDING ?? 0) + (counts.PROCESSING ?? 0))},
     {key: 'unsuccessful', icon: 'mdi-alert-circle-outline', color: 'warning',
       value: counts && ((counts.FAILED ?? 0) + (counts.EXPIRED ?? 0))},
   ]

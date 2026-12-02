@@ -1,7 +1,8 @@
 import {z} from 'zod';
 
 const ValidationSourceSchema = z.enum(['API', 'WEB']);
-const ValidationStatusSchema = z.enum(['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED']);
+const ValidationStatusSchema = z.enum(['WAITING_SUBMISSION', 'PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED']);
+const ValidationWebhookUrlSchema = z.url({protocol: /^https$/}).max(2048);
 const WebhookStatusSchema = z.enum(['NOT_REQUIRED', 'WAITING_RESULT', 'PENDING', 'DELIVERED', 'FAILED']);
 
 const requiredString = z.string().min(1, 'validation.required');
@@ -57,6 +58,7 @@ const IdentityValidationBaseSchema = z.object({
     completedAt: z.date().optional(),
     lockedUntil: z.date().optional(),
     lockToken: z.string().optional(),
+    webhookUrl: ValidationWebhookUrlSchema.optional(),
     webhookStatus: WebhookStatusSchema,
     webhookAttempts: z.int().nonnegative(),
     webhookNextAttemptAt: z.date().optional(),
@@ -66,11 +68,11 @@ const IdentityValidationBaseSchema = z.object({
     webhookExpiresAt: z.date().optional(),
 });
 
-const IdentityValidationCreateSchema = IdentityValidationBaseSchema.omit({transactionId: true, protectedInput: true, photoRef: true, documentKey: true, attemptCompletion: true})
+const IdentityValidationCreateSchema = IdentityValidationBaseSchema.omit({transactionId: true, protectedInput: true, photoRef: true, documentKey: true, attemptCompletion: true, webhookUrl: true})
     .partial({status: true, attemptCount: true, webhookStatus: true, webhookAttempts: true})
     .extend({input: ValidationInputSchema.extend({photoRef: requiredString})});
 
-const IdentityValidationUpdateSchema = IdentityValidationBaseSchema.omit({transactionId: true, tenant: true, protectedInput: true, photoRef: true, documentKey: true, attemptCompletion: true})
+const IdentityValidationUpdateSchema = IdentityValidationBaseSchema.omit({transactionId: true, tenant: true, protectedInput: true, photoRef: true, documentKey: true, attemptCompletion: true, webhookUrl: true})
     .partial();
 
 const IdentityValidationSchema = IdentityValidationBaseSchema.extend({
@@ -105,4 +107,5 @@ export {
     IdentityValidationSchema, IdentityValidationBaseSchema, IdentityValidationCreateSchema,
     IdentityValidationReadSchema, IdentityValidationUpdateSchema, MongoIdSchema, TenantRefSchema,
     AttemptCompletionSchema, ValidationInputSchema, ValidationResultSchema, ValidationSourceSchema, ValidationStatusSchema, WebhookStatusSchema,
+    ValidationWebhookUrlSchema,
 };

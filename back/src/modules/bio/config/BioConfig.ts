@@ -16,6 +16,7 @@ const configSchema = z.object({
     BIO_INPUT_RETENTION_SECONDS: z.preprocess(value => value === '' ? undefined : value,
         z.coerce.number().int().min(0).max(315_360_000).optional()),
     BIO_PUBLIC_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(1200).default(30),
+    BIO_INVITATION_TTL_SECONDS: z.coerce.number().int().min(1).max(315_360_000).default(86_400),
 });
 
 export function bioConfig() {

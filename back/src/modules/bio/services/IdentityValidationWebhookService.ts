@@ -63,12 +63,13 @@ export class IdentityValidationWebhookService {
         if (!record) return;
 
         const secret = webhookSecret(scope.tenant, config.webhookSecretRef);
+        const destination = record.webhookUrl ?? config.webhookUrl;
         const context = {module: 'bio', transactionId: scope.transactionId};
         let status: 'DELIVERED' | 'FAILED' | 'PENDING' = 'FAILED';
         let retryAfter = 0;
-        if (config.webhookUrl && secret && Buffer.byteLength(secret) >= 32) {
+        if (destination && secret) {
             try {
-                const url = webhookUrl(config.webhookUrl);
+                const url = webhookUrl(destination);
                 const event = 'identity.validation.' + record.status.toLowerCase();
                 const eventId = record.transactionId + ':' + record.status.toLowerCase();
                 const body = JSON.stringify({
@@ -96,7 +97,7 @@ export class IdentityValidationWebhookService {
                 }
                 retryAfter = response.retryAfter ?? 0;
             } catch (error) {
-                reportError('Bio webhook failed', error, context, [config.webhookUrl, secret]);
+                reportError('Bio webhook failed', error, context, [destination, secret]);
                 if (!(error instanceof WebhookUrlError)) status = 'PENDING';
             }
         } else {

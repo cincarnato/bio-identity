@@ -58,6 +58,8 @@ describe('Bio validation workflow', () => {
         photoDir = await mkdtemp(join(tmpdir(), 'bio-photos-'));
         vi.stubEnv('DRAX_DB_ENGINE', 'mongo');
         vi.stubEnv('BIO_DATA_KEY', 'f1'.repeat(32));
+        vi.stubEnv('BIO_PUBLIC_BASE_URL', 'https://validation.company.org/portal/');
+        vi.stubEnv('BIO_INVITATION_TTL_SECONDS', '86400');
         vi.stubEnv('DRAX_FILE_DIR', photoDir);
         vi.stubEnv('DRAX_MAX_UPLOAD_SIZE', '5000000');
         vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', undefined);
@@ -601,6 +603,97 @@ describe('Bio validation workflow', () => {
             }
         }
         expect(code).toBe(429);
+    });
+
+    it('issues private invitations and accepts only one submission for the same transaction', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue(rejectedPad);
+        const headers = {'x-test-tenant': other};
+        const create = {method: 'POST' as const, url: path + '/invitations', payload: {includeQr: true}};
+        expect((await server.inject(create)).statusCode).toBeGreaterThanOrEqual(400);
+        expect((await server.inject({...create, headers: {'x-test-tenant': disabled}})).statusCode).toBe(403);
+        expect((await server.inject({url: publicPath + '/tenants/' + other})).statusCode).toBe(404);
+        const created = await server.inject({...create, headers});
+        expect(created.statusCode, created.body).toBe(201);
+        const {transactionId, validationUrl, qrCodeDataUrl} = created.json();
+        const statusUrl = path + '/by-transaction/' + transactionId;
+        const publicUrl = publicPath + '/invitations/' + transactionId;
+        const url = new URL(validationUrl);
+        const capability = {'x-validation-token': url.hash.slice(1)};
+        expect(url.pathname).toBe('/portal/validar-identidad/transaccion/' + transactionId);
+        expect(qrCodeDataUrl).toMatch(/^data:image\/png;base64,/);
+        expect(created.headers.location).toBe(statusUrl);
+        expect(created.json()).toMatchObject({status: 'WAITING_SUBMISSION'});
+        expect((await server.inject({url: statusUrl, headers})).json()).toMatchObject({validationUrl});
+        expect((await server.inject({url: statusUrl, headers: {'x-test-tenant': tenant}})).statusCode).toBe(404);
+        expect((await server.inject({url: publicUrl})).statusCode).toBe(404);
+        expect((await server.inject({url: publicUrl, headers: capability})).json()).toMatchObject({
+            tenantName: 'Privado', status: 'WAITING_SUBMISSION',
+        });
+        expect((await server.inject({url: publicPath + '/' + transactionId, headers: capability})).statusCode).toBe(404);
+        expect(provider).not.toHaveBeenCalled();
+
+        const redeem = {method: 'POST' as const, url: publicUrl, headers: capability, payload: {input, privacyAccepted: true}};
+        const submissions = await Promise.all([server.inject(redeem), server.inject(redeem)]);
+        for (const submission of submissions) {
+            expect([200, 202]).toContain(submission.statusCode);
+            expect(submission.json()).toMatchObject({transactionId});
+        }
+        const status = (await server.inject({url: statusUrl, headers})).json();
+        expect(status).toMatchObject({status: 'COMPLETED', result: {valid: false}});
+        expect(status.validationUrl).toBeUndefined();
+        expect(provider).toHaveBeenCalledOnce();
+        expect(await ValidationAttemptModel.countDocuments({identityValidation: (
+            await IdentityValidationModel.findOne({transactionId}).orFail()
+        )._id})).toBe(1);
+        const reopened = (await server.inject({url: publicUrl, headers: capability})).json();
+        expect(reopened).toMatchObject({status: 'COMPLETED', valid: false});
+        expect((await server.inject({url: publicUrl, headers: {'x-validation-token': reopened.consultationToken}})).statusCode).toBe(404);
+        expect((await server.inject({url: publicPath + '/' + transactionId, headers: {
+            'x-validation-token': reopened.consultationToken,
+        }})).json()).toMatchObject({status: 'COMPLETED', valid: false});
+    });
+
+    it('expires unused invitations and sends results to the override or the general webhook', async () => {
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue(matchingPhoto);
+        const custom = 'https://receiver.company.org/special';
+        const create = {method: 'POST' as const, url: path + '/invitations'};
+        expect((await server.inject({...create, headers: {'x-test-tenant': other}, payload: {webhookUrl: custom}})).statusCode).toBe(400);
+        expect((await server.inject({...create, headers: {'x-test-tenant': tenant}, payload: {webhookUrl: 'https://localhost'}})).statusCode).toBe(400);
+        const organization = await TenantModel.create({name: 'Webhook personalizado'});
+        const tenantId = organization._id.toString();
+        const ref = 'BIO_WEBHOOK_SECRET_' + tenantId.toUpperCase();
+        vi.stubEnv(ref, 'a-mocked-custom-webhook-secret-with-32-bytes');
+        const settings = '/api/tenants/' + tenantId + '/identity-validation';
+        const headers = {'x-test-tenant': tenantId};
+        const config = {enabled: true, retryTimeoutSeconds: 120, webhookSecretRef: ref};
+        expect((await server.inject({method: 'PUT', url: settings, headers, payload: config})).statusCode).toBe(200);
+        const created = await server.inject({...create, headers, payload: {webhookUrl: custom}});
+        expect(created.statusCode, created.body).toBe(201);
+        expect(created.json().qrCodeDataUrl).toBeUndefined();
+        const scope = {tenant: tenantId, transactionId: created.json().transactionId};
+        const timeline = scoped();
+        const service = timeline.service();
+        await service.process(scope);
+        expect(provider).not.toHaveBeenCalled();
+        expect((await service.submitInvitation(scope, input)).expiresAt.getTime()).toBe(timeline.clock().getTime() + 120_000);
+        const receiver = vi.fn<typeof import('../../../src/modules/bio/services/IdentityValidationWebhookService.js').deliverWebhook>()
+            .mockResolvedValue({status: 204});
+        const worker = new IdentityValidationWebhookService(repository, receiver, timeline.clock);
+        await worker.process(scope);
+        expect(receiver.mock.calls[0][0].href).toBe(custom);
+        expect(JSON.parse(receiver.mock.calls[0][1])).toMatchObject({transactionId: scope.transactionId, result: {valid: true}});
+        const fallback = 'https://receiver.company.org/bio';
+        expect((await server.inject({method: 'PUT', url: settings, headers, payload: {...config, webhookUrl: fallback}})).statusCode).toBe(200);
+        const general = await service.createInvitation(tenantId);
+        const generalScope = {tenant: tenantId, transactionId: general.transaction.transactionId};
+        timeline.advance(86_401);
+        expect((await repository.jobs('expiry', timeline.clock(), 1000)).some(item => item.transactionId === generalScope.transactionId)).toBe(true);
+        await service.process(generalScope);
+        await worker.process(generalScope);
+        expect(await service.findTransaction(generalScope)).toMatchObject({status: 'EXPIRED', attemptCount: 0, webhookStatus: 'DELIVERED'});
+        expect(receiver.mock.calls[1][0].href).toBe(fallback);
+        expect(JSON.parse(receiver.mock.calls[1][1])).toMatchObject({transactionId: generalScope.transactionId, status: 'EXPIRED'});
+        expect(provider).toHaveBeenCalledOnce();
     });
 
 });

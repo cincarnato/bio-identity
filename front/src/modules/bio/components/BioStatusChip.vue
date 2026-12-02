@@ -5,6 +5,7 @@ const props = defineProps<{status: string}>()
 const {t} = useI18n()
 
 const statusColors: Record<string, string> = {
+  WAITING_SUBMISSION: 'pending',
   PENDING: 'pending',
   WAITING_RESULT: 'pending',
   PROCESSING: 'info',

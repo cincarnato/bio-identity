@@ -6,6 +6,8 @@ Usá la **web** cuando una persona deba completar sus datos y tomar una foto con
 
 Tené tu DNI a mano y usá un dispositivo con cámara. El enlace de tu organización abre directamente el formulario de **Validación de identidad**. Podés usarlo sin iniciar sesión.
 
+Si recibiste un enlace individual, abrilo o escaneá su QR. Tus datos se registran en la transacción que la organización ya creó. Si el enlace venció o necesitás repetir la validación, pedile a la organización que genere uno nuevo.
+
 Si entrás por `/validar-identidad`, seleccioná la organización que te pidió la validación y presioná **Continuar**. Si no aparece, revisá **Más organizaciones** cuando esté disponible o consultá si habilitó la validación web.
 
 1. Ingresá el número de DNI, el número de trámite, el género según el DNI, la fecha de nacimiento, el nombre y el apellido. Escribí los números tal como figuran en el documento, con sus ceros iniciales y sin puntos ni espacios. Presioná **Continuar**.
@@ -13,13 +15,17 @@ Si entrás por `/validar-identidad`, seleccioná la organización que te pidió 
 3. Abrí **Cómo se usan tus datos**. Si estás de acuerdo, marcá **Autorizo el uso de mis datos y mi foto para esta validación** y presioná **Confirmar y validar**.
 4. Usá **Copiar identificador** y compartilo con la organización que te solicitó la validación. Si el botón falla, seleccioná el identificador y copialo manualmente.
 
-Si la solicitud queda pendiente o en procesamiento, mantené la pestaña abierta para ver las actualizaciones. Si la cerrás, la organización puede consultar el resultado con el identificador que guardaste. Si la operación falla, expira o finaliza con un resultado negativo, podés usar **Iniciar otra solicitud**.
+Si la solicitud queda pendiente o en procesamiento, mantené la pestaña abierta para ver las actualizaciones. Si la cerrás, la organización puede consultar el resultado con el identificador que guardaste. Si usaste el enlace reutilizable y la operación falla, expira o finaliza con un resultado negativo, podés usar **Iniciar otra solicitud**.
 
 ## Integrar la API desde tu organización
 
 Pedile al administrador de la plataforma la URL base y una credencial de Drax asociada a un usuario activo de tu organización. El servicio debe estar habilitado para esa organización. El permiso `identityvalidation:submit` permite iniciar solicitudes y `identityvalidation:view` permite consultarlas y verificar el DNI.
 
 Si tu rol permite generar una clave, iniciá sesión con el usuario de integración, entrá en **APIKeys**, creá una clave con un nombre de referencia y guardá el secreto al confirmar el alta. La interfaz muestra el secreto una sola vez. Para usar la clave, enviá el encabezado `X-API-Key`. Si tu integración usa un JWT de Drax, enviá `Authorization: Bearer <JWT>` como alternativa.
+
+### Generar un enlace individual
+
+Enviá `POST /api/identity-validations/invitations` con `{}` para recibir el identificador y la URL de una transacción nueva. Podés enviar `{"includeQr":true}` para obtener también el QR. Compartí la URL completa con la persona y usá el encabezado `Location` para consultar el estado. Si necesitás un destino de notificación específico, enviá `webhookUrl` en el mismo pedido con el secreto de firma ya configurado para tu organización.
 
 ### Enviar una validación
 
@@ -100,6 +106,7 @@ Si necesitás recibir avisos automáticos cuando termina una operación, el admi
 
 | Estado de la API | En la web | Cómo seguir |
 | --- | --- | --- |
+| `WAITING_SUBMISSION` | En espera de los datos | Compartí el enlace o el QR. El procesamiento empieza cuando la persona envía el formulario. |
 | `PENDING` | Pendiente | La plataforma espera el primer intento o un reintento. Conservá el identificador. |
 | `PROCESSING` | En procesamiento | Hay un intento en curso. Consultá de nuevo la misma transacción. |
 | `COMPLETED` | Completada | Revisá el mensaje de la web o el valor de `result.valid` en la API. |
@@ -114,6 +121,10 @@ Si necesitás recibir avisos automáticos cuando termina una operación, el admi
 4. Abrí **Registros de identidad → Intentos de validación** para revisar el listado de intentos por separado. El listado muestra el identificador de transacción, la organización, el estado y la etapa.
 
 Cada acceso se muestra según los permisos de tu cuenta. Con una organización activa, el listado queda limitado a sus registros. La vista global requiere el permiso multitenant y una sesión sin organización activa.
+
+### Generar un enlace desde el panel
+
+Con una organización activa, abrí **Validaciones de identidad** y presioná **Generar enlace de validación**. Copiá el enlace o descargá el QR para compartirlo. Seleccioná **Consultar estado** para localizar la transacción. Mientras espere datos y siga vigente, también podés recuperar el enlace desde **Ver detalle**.
 
 ### Habilitar una organización
 

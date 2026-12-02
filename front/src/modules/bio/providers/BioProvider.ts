@@ -1,12 +1,19 @@
 import {HttpRestClientFactory} from '@drax/common-front'
 
 export interface BioTenant { _id: string; name: string }
-export type BioStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'EXPIRED'
+export type BioStatus = 'WAITING_SUBMISSION' | 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'EXPIRED'
 export interface PublicValidation {
   transactionId: string
   status: BioStatus
   valid?: boolean
   consultationToken?: string
+}
+export interface BioInvitation {
+  transactionId: string
+  status: BioStatus
+  expiresAt: string
+  validationUrl?: string
+  qrCodeDataUrl?: string
 }
 export interface BioInput {
   documentNumber: string
@@ -58,6 +65,7 @@ interface BioPage<T> { items: T[]; total: number }
 interface BioMetrics {byStatus: Partial<Record<BioStatus, number>>}
 
 const publicPath = '/api/public/identity-validations'
+const integration = '/api/identity-validations'
 const backoffice = '/api/bio/backoffice/validations'
 const http = () => HttpRestClientFactory.getInstance()
 
@@ -76,8 +84,18 @@ export const bioProvider = {
   submit: (tenantId: string, input: BioInput, foto: string) => publicRequest<PublicValidation>(publicPath, {
     method: 'POST', body: JSON.stringify({tenantId, input: {...input, foto}, privacyAccepted: true}),
   }),
+  publicInvitation: (id: string, token: string) =>
+    publicRequest<PublicValidation & {tenantName: string}>(publicPath + '/invitations/' + encodeURIComponent(id), {}, token),
+  submitInvitation: (id: string, token: string, input: BioInput, foto: string) =>
+    publicRequest<PublicValidation>(publicPath + '/invitations/' + encodeURIComponent(id), {
+      method: 'POST', body: JSON.stringify({input: {...input, foto}, privacyAccepted: true}),
+    }, token),
   poll: (id: string, token: string, signal?: AbortSignal) =>
     publicRequest<PublicValidation>(publicPath + '/' + id, {signal}, token),
+  createInvitation: async () => await http().post(integration + '/invitations', {includeQr: true}) as BioInvitation,
+  invitation: async (id: string) => await http().get(integration + '/by-transaction/' + id, {
+    params: {includeQr: 'true'},
+  }) as BioInvitation,
   search: async (filters: object) => await http().post(backoffice + '/search', filters) as BioPage<BioRecord>,
   metrics: async () => await http().get(backoffice + '/metrics') as BioMetrics,
   detail: async (id: string) => await http().get(backoffice + '/' + id) as BioRecord,

@@ -4,6 +4,15 @@ export default {
       publicTitle: 'Identity verification', backofficeTitle: 'Identity validations',
       manual: {title: 'User guide'},
       attemptsTitle: 'Validation attempts',
+      invitation: {
+        create: 'Generate validation link', title: 'Individual validation link', link: 'Shareable link',
+        copyLink: 'Copy validation link', qr: 'Validation link QR code', downloadQr: 'Download QR',
+        expires: 'Link expires on {date}', checkStatus: 'Check status',
+        createError: 'Could not create the link. Check whether identity validation is enabled for your organization.',
+        unavailable: 'This link is invalid, has expired or is unavailable. Request a new link from your organization.',
+        ended: 'We could not complete the validation. Contact the organization that sent you the link.',
+      },
+      status: {WAITING_SUBMISSION: 'Awaiting submission'},
       filePreviewUnavailable: 'The photo preview is unavailable.',
       summary: {
         title: 'Validation summary', period: 'Last 30 days', total: 'Total validations',
@@ -30,6 +39,14 @@ export default {
       tenantUnavailable: 'El enlace no es válido o la organización no tiene habilitada la validación web.',
       tenantLink: 'Enlace directo de validación', copyTenantLink: 'Copiar enlace directo', tenantLinkCopied: 'Enlace copiado',
       tenantLinkCopyError: 'Seleccioná el enlace y copialo manualmente.',
+      invitation: {
+        create: 'Generar enlace de validación', title: 'Enlace individual de validación', link: 'Enlace para compartir',
+        copyLink: 'Copiar enlace de validación', qr: 'Código QR del enlace de validación', downloadQr: 'Descargar QR',
+        expires: 'El enlace vence el {date}', checkStatus: 'Consultar estado',
+        createError: 'No se pudo generar el enlace. Revisá si tu organización tiene habilitado el servicio.',
+        unavailable: 'El enlace no es válido, venció o no está disponible. Pedile uno nuevo a la organización.',
+        ended: 'No pudimos completar la validación. Contactá a la organización que te envió el enlace.',
+      },
       pollExpired: 'La consulta de esta pantalla venció. La organización puede consultar con el identificador.',
       personalDetails: 'Completá tus datos', document: 'Número de DNI', procedure: 'Número de trámite',
       gender: 'Género según el DNI', birthDate: 'Fecha de nacimiento', name: 'Nombre', lastName: 'Apellido',
@@ -55,6 +72,7 @@ export default {
       webhookUrl: 'URL HTTPS del webhook', secretRef: 'Referencia al secreto',
       secretHelp: 'Usá la referencia de entorno asignada a esta organización. Ingresá la referencia, no el valor del secreto.',
       status: {
+        WAITING_SUBMISSION: 'En espera de los datos',
         PENDING: 'Pendiente', PROCESSING: 'En procesamiento', COMPLETED: 'Completada', FAILED: 'Fallida', EXPIRED: 'Expirada',
         NOT_REQUIRED: 'No requerido', WAITING_RESULT: 'En espera del resultado', DELIVERED: 'Entregado',
         SUCCESS: 'Exitoso', RETRYABLE_ERROR: 'Error temporal', PERMANENT_ERROR: 'Error definitivo',

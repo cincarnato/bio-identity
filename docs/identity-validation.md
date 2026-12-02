@@ -9,9 +9,9 @@ En **Tenants**, dentro de la administración, abrí el formulario de alta o edic
 | Campo | Significado | Valor predeterminado |
 | --- | --- | --- |
 | `enabled` | Habilita altas y nuevos intentos | `false` |
-| `publicValidationEnabled` | Habilita altas desde la página pública | `false` |
+| `publicValidationEnabled` | Habilita el enlace público reutilizable de la organización | `false` |
 | `retryIntervalSeconds` | Intervalo mínimo entre intentos RENAPER | 300 s |
-| `retryTimeoutSeconds` | Plazo total desde la creación | 86 400 s |
+| `retryTimeoutSeconds` | Plazo total desde la recepción de los datos | 86 400 s |
 | `webhookUrl` | Destino HTTPS de la notificación | vacío |
 | `webhookSecretRef` | Nombre de variable con el secreto de firma | vacío |
 | `webhookRetryIntervalSeconds` | Intervalo entre intentos de entrega | 300 s |
@@ -25,7 +25,8 @@ Usá un JWT de Drax o una clave de API de Drax asignada a un usuario con tenant 
 
 | Método y ruta | Operación |
 | --- | --- |
-| `POST /api/identity-validations` | Iniciar una operación |
+| `POST /api/identity-validations` | Iniciar una operación enviando los datos de validación |
+| `POST /api/identity-validations/invitations` | Crear una transacción y obtener un enlace individual |
 | `GET /api/identity-validations/by-transaction/{transactionId}` | Consultar por UUID público |
 | `POST /api/identity-validations/{transactionId}/verify` | Verificar correspondencia con el DNI de un trámite |
 
@@ -72,10 +73,28 @@ Una respuesta `202` confirma que la operación está guardada. Usá el encabezad
 
 Cada POST aceptado crea una transacción. Esta versión no implementa `Idempotency-Key`. Después de obtener un UUID, consultá la operación existente. Si se pierde la respuesta antes de obtenerlo, repetir el POST puede generar otra transacción.
 
+### Enlace individual
+
+Creá la invitación con `POST /api/identity-validations/invitations`. Podés enviar `{}` o incluir `includeQr` y `webhookUrl` como en este ejemplo.
+
+```json
+{
+  "includeQr": true,
+  "webhookUrl": "https://integracion.empresa.com/resultado"
+}
+```
+
+La respuesta `201` incluye `transactionId`, `status: "WAITING_SUBMISSION"`, `expiresAt` y `validationUrl`. Si pediste el QR, `qrCodeDataUrl` contiene un PNG como URL de datos. Compartí el enlace completo o el QR con la persona que debe validar su identidad. La firma que habilita el envío forma parte del fragmento del enlace.
+
+El enlace individual funciona cuando el servicio está habilitado para el tenant, incluso si el enlace reutilizable está deshabilitado. La persona completa el formulario en el navegador. El primer envío aceptado inicia el procesamiento en la misma transacción y reemplaza el vencimiento de la invitación por el plazo de validación de la organización.
+
+Consultá el progreso con la ruta del encabezado `Location`. Un resultado definitivo de RENAPER se identifica por `status: "COMPLETED"` y `result.valid` indica si la identidad fue validada. Mientras la invitación espera datos y sigue vigente, la consulta incluye el enlace si la sesión también tiene `identityvalidation:submit`. Podés sumar `?includeQr=true` para obtener el QR nuevamente.
+
 ## Estados y procesamiento
 
 | Estado | Significado |
 | --- | --- |
+| WAITING_SUBMISSION | Invitación creada, en espera de los datos de la persona |
 | PENDING | Esperando el primer intento o un reintento |
 | PROCESSING | Un proceso adquirió la operación |
 | COMPLETED | RENAPER devolvió un resultado definitivo, positivo o negativo |
@@ -93,6 +112,8 @@ El worker usa actualizaciones atómicas de MongoDB con tokens de bloqueo. La dur
 ## Webhooks
 
 Cuando el tenant tiene un webhook configurado al alcanzar un estado terminal, se encola una notificación para operaciones API y WEB, incluidas las resueltas inmediatamente. Los eventos son `identity.validation.completed`, `identity.validation.failed` e `identity.validation.expired`.
+
+En una invitación, `webhookUrl` reemplaza el destino general para esa transacción. El destino personalizado usa el secreto de firma, los intervalos y el plazo de entrega del tenant. Podés configurar solo `webhookSecretRef` si vas a usar destinos personalizados en todas las transacciones. Si omitís `webhookUrl` al crear la invitación, se usa el destino general vigente. Las invitaciones que vencen sin recibir datos también emiten un evento `expired` cuando tienen destino configurado.
 
 ```json
 {
@@ -121,6 +142,8 @@ El envío usa HTTPS a un nombre DNS público en el puerto 443 y fija la conexió
 
 La página pública lista únicamente organizaciones habilitadas. Ofrece captura JPEG, vista previa y autorización antes de enviar. El polling usa un token de consulta firmado, asociado al tenant y a la transacción. Su vigencia termina 24 horas después del plazo de validación. El navegador guarda el token en memoria y lo envía en `X-Validation-Token`. La pantalla puede consultar estado y resultado binario. Aplicá también un límite de tráfico en el proxy cuando haya varias réplicas. El límite de la aplicación opera por IP y por instancia.
 
+En **Validaciones de identidad**, seleccioná **Generar enlace de validación** con un tenant activo y el permiso `identityvalidation:submit`. Podés copiar el enlace, descargar el QR y buscar la transacción por su identificador para ver el estado. El detalle permite recuperar el enlace y el QR mientras espera datos y sigue vigente.
+
 El backoffice permite filtrar y ver resultados e intentos. `identityvalidation:viewSensitive` habilita DNI completo, datos personales y búsqueda por DNI. `identityvalidation:viewAllTenants` habilita la vista entre organizaciones para una sesión sin tenant activo. `validationattempt:view` habilita el historial. El backoffice omite las fotos y los controles de edición.
 
 ## Workers, retención y despliegue
@@ -130,6 +153,8 @@ Las instancias Fastify ejecutan los workers de validación, expiración, auditor
 | Variable | Uso | Valor predeterminado |
 | --- | --- | --- |
 | `BIO_DATA_KEY` | Clave hexadecimal de 32 bytes, compartida entre instancias | requerida |
+| `BIO_PUBLIC_BASE_URL` | URL pública de la web usada para generar los enlaces individuales | `DRAX_BASE_URL` |
+| `BIO_INVITATION_TTL_SECONDS` | Vigencia del enlace individual para recibir los datos | 86 400 |
 | `DRAX_FILE_DIR` | Directorio de Drax Media en un volumen compartido entre réplicas | `files` |
 | `BIO_HTTP_BUDGET_MS` | Espera del intento inmediato, después de persistir | 2500 |
 | `BIO_WORKER_INTERVAL_MS` | Intervalo de scans | 2000 |

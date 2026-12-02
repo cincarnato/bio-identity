@@ -48,15 +48,31 @@ export function documentKey(tenant: string, document: string) {
 }
 
 export function issuePublicToken(transactionId: string, expiresAt: Date, tenant: string) {
-    const payload = tenant + '.' + (expiresAt.getTime() + 86_400_000);
-    return payload + '.' + mac('public:' + transactionId, payload);
+    return issueToken('public:' + transactionId, expiresAt.getTime() + 86_400_000, tenant);
+}
+
+export function issueInvitationToken(transactionId: string, expiresAt: Date, tenant: string) {
+    return issueToken('invitation:' + transactionId, expiresAt.getTime(), tenant);
+}
+
+function issueToken(scope: string, expiresAt: number, tenant: string) {
+    const payload = tenant + '.' + expiresAt;
+    return payload + '.' + mac(scope, payload);
 }
 
 export function checkPublicToken(transactionId: string, token: string, now = Date.now()): string | false {
+    return checkToken('public:' + transactionId, token, now);
+}
+
+export function checkInvitationToken(transactionId: string, token: string, now = Date.now()): string | false {
+    return checkToken('invitation:' + transactionId, token, now);
+}
+
+function checkToken(scope: string, token: string, now: number): string | false {
     if (!/^[a-f\d]{24}\.\d{13}\.[a-f\d]{64}$/.test(token)) return false;
     const [tenant, expiry, signature] = token.split('.');
     return Number(expiry) > now
-        && timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(mac('public:' + transactionId, tenant + '.' + expiry), 'hex'))
+        && timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(mac(scope, tenant + '.' + expiry), 'hex'))
         && tenant;
 }
 

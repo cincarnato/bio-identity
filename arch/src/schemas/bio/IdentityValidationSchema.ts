@@ -10,7 +10,7 @@ const schema: IEntitySchema = {
         transactionId: {type: 'string', required: true, unique: true},
         tenant: {type: 'ref', ref: 'Tenant', refDisplay: 'name', required: true},
         source: {type: 'enum', enum: ['API', 'WEB'], required: true},
-        status: {type: 'enum', enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED'], required: true, default: 'PENDING'},
+        status: {type: 'enum', enum: ['WAITING_SUBMISSION', 'PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED'], required: true, default: 'PENDING'},
         input: {
             type: 'object', required: false,
             schema: {
@@ -58,6 +58,7 @@ const schema: IEntitySchema = {
         completedAt: {type: 'date'},
         lockedUntil: {type: 'date'},
         lockToken: {type: 'string'},
+        webhookUrl: {type: 'string'},
         webhookStatus: {type: 'enum', enum: ['NOT_REQUIRED', 'WAITING_RESULT', 'PENDING', 'DELIVERED', 'FAILED'], required: true, default: 'NOT_REQUIRED'},
         webhookAttempts: {type: 'number', required: true, default: 0},
         webhookNextAttemptAt: {type: 'date'},

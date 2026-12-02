@@ -59,7 +59,15 @@ export async function getTenantValidationConfig(rbac: IRbac, id: string) {
 
 export function webhookSecret(tenant: string, ref?: string | null) {
     const prefix = 'BIO_WEBHOOK_SECRET_' + tenant.toUpperCase();
-    if (ref && (ref === prefix || ref.startsWith(prefix + '_'))) return process.env[ref];
+    if (ref && (ref === prefix || ref.startsWith(prefix + '_'))) {
+        const secret = process.env[ref];
+        if (secret && Buffer.byteLength(secret) >= 32) return secret;
+    }
+}
+
+export function validateWebhookUrl(url: string) {
+    try { return webhookUrl(url).href; }
+    catch (cause) { throw withErrorCause(new BadRequestError('El webhook requiere una URL HTTPS pública'), cause); }
 }
 
 export function validateTenantValidationConfig(data: unknown, tenantId?: string) {
@@ -72,11 +80,9 @@ export function validateTenantValidationConfig(data: unknown, tenantId?: string)
     if (!tenantId && (parsed.data.webhookUrl || parsed.data.webhookSecretRef)) {
         throw new BadRequestError('Guardá el tenant antes de configurar el webhook');
     }
-    if (parsed.data.webhookUrl) {
-        try { webhookUrl(parsed.data.webhookUrl); }
-        catch (cause) { throw withErrorCause(new BadRequestError('El webhook requiere una URL HTTPS pública'), cause); }
-        const secret = webhookSecret(tenantId, parsed.data.webhookSecretRef);
-        if (!secret || Buffer.byteLength(secret) < 32) throw new BadRequestError('Referencia de firma inválida para el tenant');
+    if (parsed.data.webhookUrl) validateWebhookUrl(parsed.data.webhookUrl);
+    if (parsed.data.webhookUrl || parsed.data.webhookSecretRef) {
+        if (!webhookSecret(tenantId, parsed.data.webhookSecretRef)) throw new BadRequestError('Referencia de firma inválida para el tenant');
     }
     return parsed.data;
 }

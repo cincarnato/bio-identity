@@ -8,11 +8,11 @@ import ValidationAttemptServiceFactory from '../factory/services/ValidationAttem
 import type {IIdentityValidation, IIdentityValidationCreate, IIdentityValidationUpdate, ValidationSource} from '../interfaces/IIdentityValidation.js';
 import {RenaperError, RenaperProvider} from '../provider/RenaperProvider.js';
 import type IdentityValidationMongoRepository from '../repository/mongo/IdentityValidationMongoRepository.js';
-import type {Scope} from '../repository/mongo/IdentityValidationMongoRepository.js';
+import type {Scope, Submission} from '../repository/mongo/IdentityValidationMongoRepository.js';
 import {IdentityValidationCreateSchema, IdentityValidationSchema, IdentityValidationUpdateSchema, ValidationInputSchema} from '../schemas/IdentityValidationSchema.js';
-import {decodePhoto, decryptBio, documentKey, encryptBio} from '../storage/IdentityValidationPrivacy.js';
+import {decodePhoto, decryptBio, documentKey, encryptBio, issueInvitationToken} from '../storage/IdentityValidationPrivacy.js';
 import {readPhoto, removePhoto, storePhoto} from '../storage/IdentityValidationPhoto.js';
-import {assertTenantValidation, tenantValidationConfig} from './IdentityValidationTenantService.js';
+import {assertTenantValidation, tenantValidationConfig, validateWebhookUrl, webhookSecret} from './IdentityValidationTenantService.js';
 import type {IIdentityValidationTenantConfig} from '../interfaces/IIdentityValidationTenantConfig.js';
 
 const documentNumberSchema = z.string().regex(/^\d{1,32}$/);
@@ -59,26 +59,66 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         return this.validateInputUpdate(data);
     }
 
-    async submit(tenant: string, source: ValidationSource, body: unknown) {
-        const config = await assertTenantValidation(tenant, source);
+    async createInvitation(tenant: string, destination?: string) {
+        const config = await assertTenantValidation(tenant, 'API');
+        const webhookUrl = destination && validateWebhookUrl(destination);
+        if (webhookUrl && !webhookSecret(tenant, config.webhookSecretRef)) {
+            throw new BadRequestError('Configurá el secreto de firma del tenant para usar un webhook personalizado');
+        }
+
+        const transactionId = randomUUID();
+        const createdAt = this.clock();
+        const expiresAt = new Date(createdAt.getTime() + bioConfig().BIO_INVITATION_TTL_SECONDS * 1000);
+        const token = issueInvitationToken(transactionId, expiresAt, tenant);
+        const transaction = await this.validations.insertInvitation({
+            tenant, transactionId, createdAt, expiresAt, webhookUrl,
+            webhookStatus: (webhookUrl || config.webhookUrl) && config.webhookSecretRef ? 'WAITING_RESULT' : 'NOT_REQUIRED',
+        });
+        event(transactionId, 'invitation_created');
+        return {transaction, token};
+    }
+
+    async findInvitation(scope: Scope) {
+        const transaction = await this.findTransaction(scope);
+        if (transaction.status === 'WAITING_SUBMISSION') await assertTenantValidation(scope.tenant, 'API');
+        return transaction;
+    }
+
+    async submitInvitation(scope: Scope, body: unknown) {
+        const invitation = await this.findTransaction(scope);
+        if (invitation.status !== 'WAITING_SUBMISSION') return invitation;
+        if (invitation.expiresAt <= this.clock()) throw new NotFoundError();
+        return this.submitInput(scope.tenant, 'WEB', body, invitation);
+    }
+
+    submit(tenant: string, source: ValidationSource, body: unknown) {
+        return this.submitInput(tenant, source, body);
+    }
+
+    private async submitInput(tenant: string, source: ValidationSource, body: unknown, invitation?: IIdentityValidation) {
+        const config = await assertTenantValidation(tenant, invitation ? 'API' : source);
         const parsed = submissionSchema.safeParse(body);
         if (!parsed.success) throw withErrorCause(new BadRequestError('Los datos de validación tienen un formato inválido'), parsed.error);
         const {foto, ...input} = parsed.data;
         const photo = decodePhoto(foto);
-        const transactionId = randomUUID();
+        const transactionId = invitation?.transactionId ?? randomUUID();
         const scope = {tenant, transactionId};
         const protectedInput = encryptBio(Buffer.from(JSON.stringify(input)), 'input:' + transactionId).toString('base64');
         const indexedDocument = documentKey(tenant, input.documentNumber);
         const photoRef = await storePhoto(photo, transactionId, tenant);
-        const createdAt = this.clock();
+        const submittedAt = this.clock();
+        const submission: Submission = {
+            protectedInput, photoRef, documentKey: indexedDocument,
+            nextAttemptAt: submittedAt,
+            expiresAt: new Date(submittedAt.getTime() + config.retryTimeoutSeconds * 1000),
+            webhookStatus: (invitation?.webhookUrl ?? config.webhookUrl) && config.webhookSecretRef
+                ? 'WAITING_RESULT' : 'NOT_REQUIRED',
+        };
 
+        let accepted = true;
         try {
-            await this.validations.insertProtected({
-                ...scope, source, createdAt, protectedInput, photoRef, documentKey: indexedDocument,
-                nextAttemptAt: createdAt,
-                expiresAt: new Date(createdAt.getTime() + config.retryTimeoutSeconds * 1000),
-                webhookStatus: config.webhookUrl && config.webhookSecretRef ? 'WAITING_RESULT' : 'NOT_REQUIRED',
-            });
+            if (invitation) accepted = !!await this.validations.submitInvitation(scope, submittedAt, submission);
+            else await this.validations.insertProtected({...scope, ...submission, source, createdAt: submittedAt});
         } catch (error) {
             const context = {module: 'bio', transactionId};
             reportError('Bio validation insert failed', error, context, Object.values(parsed.data));
@@ -87,11 +127,20 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
                 reportError('Bio could not check whether the validation was saved', cause, context);
                 return undefined;
             });
-            if (persisted === null) await removePhoto(photoRef).catch(cause => reportError('Bio photo cleanup deferred', cause, context));
-            if (!persisted) throw error;
+            if (persisted !== undefined && persisted?.photoRef !== photoRef) {
+                await this.discardPhoto(scope, photoRef);
+                if (invitation && persisted && persisted.status !== 'WAITING_SUBMISSION') return persisted;
+            }
+            if (persisted?.photoRef !== photoRef) throw error;
+        }
+        if (!accepted) {
+            await this.discardPhoto(scope, photoRef);
+            const current = await this.findTransaction(scope);
+            if (current.status === 'WAITING_SUBMISSION') throw new NotFoundError();
+            return current;
         }
 
-        event(transactionId, 'created');
+        event(transactionId, invitation ? 'invitation_submitted' : 'created');
         const processing = this.process(scope).catch(error => reportError('Bio processing interrupted', error, {module: 'bio', transactionId}));
         const budget = bioConfig().BIO_HTTP_BUDGET_MS;
         let timer: ReturnType<typeof setTimeout>;
@@ -101,6 +150,10 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
             clearTimeout(timer);
         }
         return this.findTransaction(scope);
+    }
+
+    private async discardPhoto(scope: Scope, photoRef: string) {
+        await removePhoto(photoRef).catch(cause => reportError('Bio photo cleanup deferred', cause, {module: 'bio', transactionId: scope.transactionId}));
     }
 
     async findTransaction(scope: Scope) {
@@ -134,12 +187,12 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         const attempts = ValidationAttemptServiceFactory.instance;
         const id = previous._id.toString();
         if (previous.attemptCompletion) await this.settleAttempt(scope, previous);
-        if (previous.status === 'PROCESSING') {
+        if (previous.status === 'PROCESSING' && previous.attemptCount > 0) {
             await attempts.reconcile(scope.tenant, id, previous.attemptCount, previous.lastAttemptAt, now);
             event(scope.transactionId, 'recovered');
         }
         if (previous.expiresAt <= this.clock()) {
-            await this.complete(scope, token, 'EXPIRED', config);
+            await this.complete(scope, token, 'EXPIRED', config, previous.webhookUrl);
             return;
         }
 
@@ -147,7 +200,7 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         const currentConfig = await tenantValidationConfig(scope.tenant);
         if (!currentConfig.enabled) {
             const now = this.clock();
-            if (previous.expiresAt <= now) await this.complete(scope, token, 'EXPIRED', currentConfig);
+            if (previous.expiresAt <= now) await this.complete(scope, token, 'EXPIRED', currentConfig, previous.webhookUrl);
             else await this.validations.finish(scope, token, now, {
                 status: 'PENDING', nextAttemptAt: new Date(now.getTime() + currentConfig.retryIntervalSeconds * 1000),
             });
@@ -213,7 +266,7 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         if (!await this.validations.owns(scope, token, finishedAt)) return;
         const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
         if (reserved.expiresAt <= finishedAt) {
-            await this.complete(scope, token, 'EXPIRED', currentConfig, undefined, {
+            await this.complete(scope, token, 'EXPIRED', currentConfig, reserved.webhookUrl, undefined, {
                 attemptNumber, status: 'RETRYABLE_ERROR', errorCode: 'DEADLINE',
                 errorMessage: 'Venció el plazo de la operación', finishedAt, durationMs,
             });
@@ -221,7 +274,7 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         }
 
         if (!failure) {
-            await this.complete(scope, token, 'COMPLETED', currentConfig, result, {
+            await this.complete(scope, token, 'COMPLETED', currentConfig, reserved.webhookUrl, result, {
                 attemptNumber, status: 'SUCCESS', finishedAt, durationMs,
             });
             return;
@@ -233,7 +286,7 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
             errorMessage: failure.errorMessage, finishedAt, durationMs,
         };
         if (!failure.retryable) {
-            await this.complete(scope, token, 'FAILED', currentConfig, undefined, attemptCompletion);
+            await this.complete(scope, token, 'FAILED', currentConfig, reserved.webhookUrl, undefined, attemptCompletion);
             return;
         }
 
@@ -262,11 +315,11 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
 
     private async complete(
         scope: Scope, token: string, status: 'COMPLETED' | 'FAILED' | 'EXPIRED',
-        config: IIdentityValidationTenantConfig, result?: IIdentityValidation['result'],
+        config: IIdentityValidationTenantConfig, destination: string | undefined, result?: IIdentityValidation['result'],
         attemptCompletion?: IIdentityValidation['attemptCompletion'],
     ) {
         const completedAt = this.clock();
-        const webhook = config.webhookUrl && config.webhookSecretRef;
+        const webhook = (destination ?? config.webhookUrl) && config.webhookSecretRef;
         const saved = await this.validations.finish(scope, token, completedAt, {
             status, result, completedAt, attemptCompletion, webhookStatus: webhook ? 'PENDING' : 'NOT_REQUIRED',
             webhookNextAttemptAt: webhook ? completedAt : undefined,

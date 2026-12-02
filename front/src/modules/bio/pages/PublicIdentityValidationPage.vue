@@ -6,14 +6,15 @@ import FacialCapture from '../components/FacialCapture.vue'
 import BioStatusChip from '../components/BioStatusChip.vue'
 import {bioProvider, type BioInput, type BioTenant, type PublicValidation} from '../providers/BioProvider'
 
-const props = defineProps<{tenantId?: string}>()
+const props = defineProps<{tenantId?: string; transactionId?: string; invitationToken?: string}>()
 const {t} = useI18n()
 const router = useRouter()
-const firstStep = props.tenantId ? 2 : 1
+const firstStep = props.tenantId || props.transactionId ? 2 : 1
 const tenants = ref<BioTenant[]>([])
 const tenant = ref('')
 const tenantName = ref('')
 const tenantUnavailable = ref(false)
+const invitationReady = ref(false)
 const tenantPage = ref(1)
 const loadingTenants = ref(false)
 const step = ref(firstStep)
@@ -47,6 +48,26 @@ async function loadTenant(id: string) {
     const status = failure instanceof Error ? failure.message : ''
     tenantUnavailable.value = status === '400' || status === '404'
     error.value = t(tenantUnavailable.value ? 'bio.tenantUnavailable' : status === '429' ? 'bio.rateLimit' : 'bio.networkError')
+  } finally {
+    loadingTenants.value = false
+  }
+}
+
+async function loadInvitation(id: string) {
+  loadingTenants.value = true
+  error.value = ''
+  try {
+    const invitation = await bioProvider.publicInvitation(id, props.invitationToken ?? '')
+    tenantName.value = invitation.tenantName
+    invitationReady.value = invitation.status === 'WAITING_SUBMISSION'
+    if (!invitationReady.value) {
+      result.value = invitation
+      schedulePolling()
+    }
+  } catch (failure) {
+    const status = failure instanceof Error ? failure.message : ''
+    tenantUnavailable.value = ['400', '403', '404'].includes(status)
+    error.value = t(tenantUnavailable.value ? 'bio.invitation.unavailable' : status === '429' ? 'bio.rateLimit' : 'bio.networkError')
   } finally {
     loadingTenants.value = false
   }
@@ -93,17 +114,27 @@ function advance() {
 }
 
 async function submit() {
-  if (!tenant.value || !accepted.value || !photo.value || busy.value) return
+  if (!(props.transactionId ? invitationReady.value : tenant.value) || !accepted.value || !photo.value || busy.value) return
   busy.value = true
   error.value = ''
   try {
-    result.value = await bioProvider.submit(tenant.value, input, photo.value)
+    result.value = props.transactionId
+      ? await bioProvider.submitInvitation(props.transactionId, props.invitationToken ?? '', input, photo.value)
+      : await bioProvider.submit(tenant.value, input, photo.value)
     Object.assign(input, emptyInput)
     photo.value = ''
     schedulePolling()
   } catch (failure) {
     const status = failure instanceof Error ? failure.message : ''
-    error.value = t(status === '429' ? 'bio.rateLimit' : status === '403' ? 'bio.tenantUnavailable' : 'bio.submitError')
+    if (props.transactionId && ['403', '404'].includes(status)) {
+      invitationReady.value = false
+      tenantUnavailable.value = true
+      Object.assign(input, emptyInput)
+      photo.value = ''
+      error.value = t('bio.invitation.unavailable')
+    } else {
+      error.value = t(status === '429' ? 'bio.rateLimit' : status === '403' ? 'bio.tenantUnavailable' : 'bio.submitError')
+    }
   } finally {
     busy.value = false
   }
@@ -137,7 +168,7 @@ function reset() {
   error.value = ''
 }
 
-onMounted(() => props.tenantId ? loadTenant(props.tenantId) : loadTenants())
+onMounted(() => props.transactionId ? loadInvitation(props.transactionId) : props.tenantId ? loadTenant(props.tenantId) : loadTenants())
 onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
 </script>
 
@@ -152,13 +183,17 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
       <template v-if="result">
         <h2 class="mb-3"><BioStatusChip :status="result.status" /></h2>
         <p class="mb-4" role="status">{{ t(result.status === 'COMPLETED' ? (result.valid ? 'bio.verified' : 'bio.notVerified')
-          : ['PENDING', 'PROCESSING'].includes(result.status) ? 'bio.pending' : 'bio.ended') }}</p>
+          : ['PENDING', 'PROCESSING'].includes(result.status) ? 'bio.pending' : transactionId ? 'bio.invitation.ended' : 'bio.ended') }}</p>
         <p class="text-body-2">{{ t('bio.transaction') }}</p>
         <p class="font-weight-medium mb-3 text-break">{{ result.transactionId }}</p>
         <p class="mb-4">{{ t('bio.shareId') }}</p>
         <v-btn prepend-icon="mdi-content-copy" color="primary" variant="outlined" @click="copyTransaction">{{ t(copied ? 'bio.copied' : 'bio.copy') }}</v-btn>
-        <v-btn v-if="['EXPIRED', 'FAILED'].includes(result.status) || (result.status === 'COMPLETED' && !result.valid)"
+        <v-btn v-if="!transactionId && (['EXPIRED', 'FAILED'].includes(result.status) || (result.status === 'COMPLETED' && !result.valid))"
                color="retry" variant="text" class="ml-2" @click="reset">{{ t('bio.restart') }}</v-btn>
+      </template>
+      <template v-else-if="transactionId && !invitationReady">
+        <v-progress-linear v-if="loadingTenants" indeterminate color="primary" :aria-label="t('bio.loadingTenant')" />
+        <v-btn v-else-if="!tenantUnavailable && error" color="retry" variant="text" @click="loadInvitation(transactionId)">{{ t('bio.retry') }}</v-btn>
       </template>
       <template v-else-if="tenantId && !tenant">
         <v-progress-linear v-if="loadingTenants" indeterminate color="primary" :aria-label="t('bio.loadingTenant')" />

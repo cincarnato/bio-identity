@@ -1,6 +1,7 @@
 import {defineComponent, h} from 'vue'
+import type {RouteRecordRaw} from 'vue-router'
 
-const bioRoutes = [
+const bioRoutes: RouteRecordRaw[] = [
   {
     name: 'UserManual',
     path: '/manual-de-usuario',
@@ -25,6 +26,19 @@ const bioRoutes = [
         setup: props => () => h(Page, {tenantId: props.tenantId, key: props.tenantId}),
       })
     },
+    meta: {auth: false},
+  },
+  {
+    name: 'PublicIdentityValidationInvitation',
+    path: '/validar-identidad/transaccion/:transactionId',
+    component: async () => {
+      const {default: Page} = await import('../pages/PublicIdentityValidationPage.vue')
+      return defineComponent({
+        props: {transactionId: {type: String, required: true}, invitationToken: {type: String, required: true}},
+        setup: props => () => h(Page, {...props, key: props.transactionId + ':' + props.invitationToken}),
+      })
+    },
+    props: route => ({transactionId: route.params.transactionId, invitationToken: route.hash.slice(1)}),
     meta: {auth: false},
   },
   {

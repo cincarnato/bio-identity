@@ -6,12 +6,19 @@ import type {IIdentityValidationRepository} from '../../interfaces/IIdentityVali
 import type {IIdentityValidation, IIdentityValidationUpdate, IIdentityValidationCreate} from '../../interfaces/IIdentityValidation.js';
 
 type Scope = {transactionId: string; tenant: string};
-type ProtectedValidation = Scope & Pick<IIdentityValidation, 'source' | 'expiresAt' | 'webhookStatus'
-    | 'nextAttemptAt' | 'protectedInput' | 'photoRef' | 'documentKey' | 'createdAt'>;
+type Submission = Pick<IIdentityValidation, 'protectedInput' | 'photoRef' | 'documentKey' | 'nextAttemptAt' | 'expiresAt' | 'webhookStatus'>;
+type ProtectedValidation = Scope & Submission & Pick<IIdentityValidation, 'source' | 'createdAt'>;
 type Job = 'audit' | 'expiry' | 'validation' | 'webhook' | 'photo' | 'input';
 
 const active = ['PENDING', 'PROCESSING'];
 const terminal = ['COMPLETED', 'FAILED', 'EXPIRED'];
+
+function dueExpiry(now: Date) {
+    return {
+        status: {$in: [...active, 'WAITING_SUBMISSION']}, expiresAt: {$lte: now},
+        $or: [{status: {$ne: 'PROCESSING'}}, {lockedUntil: {$lte: now}}, {lockedUntil: {$exists: false}}],
+    };
+}
 
 class IdentityValidationMongoRepository
     extends AbstractMongoRepository<IIdentityValidation, IIdentityValidationCreate, IIdentityValidationUpdate>
@@ -24,6 +31,18 @@ class IdentityValidationMongoRepository
 
     async insertProtected(data: ProtectedValidation) {
         return IdentityValidationModel.create(data);
+    }
+
+    async insertInvitation(data: Scope & Pick<IIdentityValidation, 'createdAt' | 'expiresAt' | 'webhookUrl' | 'webhookStatus'>) {
+        return IdentityValidationModel.create({...data, source: 'WEB', status: 'WAITING_SUBMISSION'});
+    }
+
+    async submitInvitation(scope: Scope, now: Date, submission: Submission) {
+        return IdentityValidationModel.findOneAndUpdate(
+            {...scope, status: 'WAITING_SUBMISSION', expiresAt: {$gt: now}},
+            {$set: {...submission, status: 'PENDING'}},
+            {returnDocument: 'after'},
+        ).lean();
     }
 
     async byTransaction(scope: Scope) {
@@ -59,10 +78,7 @@ class IdentityValidationMongoRepository
     async jobs(job: Job, now: Date, limit: number, cursor?: string) {
         const query: FilterQuery<IIdentityValidation> = {
             audit: {attemptCompletion: {$exists: true}},
-            expiry: {
-                status: {$in: active}, expiresAt: {$lte: now},
-                $or: [{status: 'PENDING'}, {lockedUntil: {$lte: now}}, {lockedUntil: {$exists: false}}],
-            },
+            expiry: dueExpiry(now),
             validation: {
                 status: {$in: active}, expiresAt: {$gt: now},
                 $or: [
@@ -89,17 +105,14 @@ class IdentityValidationMongoRepository
     }
 
     async acquire(scope: Scope, now: Date, token: string, until: Date, expireOnly = false) {
-        const expiry = {
-            expiresAt: {$lte: now},
-            $or: [{status: 'PENDING'}, {lockedUntil: {$lte: now}}, {lockedUntil: {$exists: false}}],
-        };
+        const expiry = dueExpiry(now);
         const candidates = expireOnly ? [expiry] : [
             expiry,
             {status: 'PENDING', nextAttemptAt: {$lte: now}},
             {status: 'PROCESSING', lockedUntil: {$lte: now}},
         ];
         return IdentityValidationModel.findOneAndUpdate(
-            {...scope, status: {$in: active}, $or: candidates},
+            {...scope, $or: candidates},
             {$set: {status: 'PROCESSING', lockToken: token, lockedUntil: until}},
             {returnDocument: 'before'},
         ).lean();
@@ -185,6 +198,6 @@ class IdentityValidationMongoRepository
     }
 }
 
-export type {Scope, Job, ProtectedValidation};
+export type {Scope, Job, ProtectedValidation, Submission};
 export default IdentityValidationMongoRepository;
 export {IdentityValidationMongoRepository};
