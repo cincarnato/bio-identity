@@ -1,4 +1,4 @@
-import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import Fastify from 'fastify';
@@ -160,6 +160,57 @@ describe('Bio validation workflow', () => {
         expect((await server.inject({method: 'POST', url: path, headers: {'x-test-tenant': disabled}, payload: input})).statusCode).toBe(403);
         expect((await server.inject({method: 'POST', url: path, headers: {'x-test-tenant': tenant}, payload: {...input, foto: 'AAAA'}})).statusCode).toBe(400);
         expect((await server.inject({method: 'POST', url: path, headers: {'x-test-tenant': tenant}, payload: {...input, tenant: other}})).statusCode).toBe(400);
+    });
+
+    it('logs safe diagnostics for public submission failures before calling RENAPER', async () => {
+        const logs: Record<string, unknown>[] = [];
+        const loggingServer = Fastify({
+            logger: {stream: {
+                write(message: string) {
+                    const log = JSON.parse(message);
+                    if (log.msg === 'Bio request failed') logs.push(log);
+                },
+            }},
+        });
+        loggingServer.setValidatorCompiler(() => () => true);
+        const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial');
+        const key = process.env.BIO_DATA_KEY;
+        const occupiedPath = join(photoDir, 'occupied');
+        const request = {method: 'POST' as const, url: publicPath, payload: {tenantId: tenant, input, privacyAccepted: true}};
+
+        try {
+            await loggingServer.register(BioIntegrationRoutes);
+            await writeFile(occupiedPath, '');
+            vi.stubEnv('BIO_DATA_KEY', undefined);
+            const withoutKey = await loggingServer.inject(request);
+
+            vi.stubEnv('BIO_DATA_KEY', key);
+            vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', undefined);
+            const withoutDir = await loggingServer.inject(request);
+
+            vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', occupiedPath);
+            const storageFailure = await loggingServer.inject(request);
+
+            for (const response of [withoutKey, withoutDir, storageFailure]) {
+                expect(response.statusCode).toBe(500);
+                expect(response.json()).toEqual({error: 'No se pudo completar la solicitud'});
+            }
+            expect(logs).toMatchObject([
+                {
+                    reqId: expect.any(String), method: 'POST', route: publicPath, errorType: 'BioPrivacyError',
+                    reason: 'BIO_DATA_KEY must be 32 bytes encoded as hex',
+                },
+                {route: publicPath, reason: 'BIO_PRIVATE_PHOTO_DIR must be absolute'},
+                {route: publicPath, errorCode: 'EEXIST'},
+            ]);
+            const logged = JSON.stringify(logs);
+            for (const value of [key, occupiedPath, input.documentNumber, input.foto]) expect(logged).not.toContain(value);
+            expect(provider).not.toHaveBeenCalled();
+        } finally {
+            vi.stubEnv('BIO_DATA_KEY', key);
+            vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', photoDir);
+            await loggingServer.close();
+        }
     });
 
     it('survives a service restart, respects Retry-After and lets only one worker acquire a due retry', async () => {

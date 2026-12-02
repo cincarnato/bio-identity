@@ -1,6 +1,8 @@
+import {getSystemErrorMap} from 'node:util';
 import {BadRequestError, ForbiddenError, NotFoundError, UnauthorizedError} from '@drax/common-back';
 import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
+import {BioPrivacyError} from '../storage/IdentityValidationPrivacy.js';
 
 export const json = (schema: z.ZodType) => z.toJSONSchema(schema, {target: 'draft-07'});
 
@@ -20,7 +22,17 @@ export function installBioErrorHandler(fastify: FastifyInstance) {
         if (typeof status === 'number' && [400, 413, 415].includes(status)) {
             return reply.code(status).send({error: 'Solicitud inválida'});
         }
-        request.log.error({route: request.routeOptions.url}, 'Bio request failed');
+        // Exception messages and stacks from dependencies can include submitted or stored data.
+        const errno = error && typeof error === 'object' && 'errno' in error ? error.errno : undefined;
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        request.log.error({
+            method: request.method,
+            route: request.routeOptions.url,
+            errorType: error instanceof Error ? error.constructor.name : typeof error,
+            errorCode: typeof errno === 'number' ? getSystemErrorMap().get(errno)?.[0]
+                : typeof code === 'number' ? code : undefined,
+            reason: error instanceof BioPrivacyError ? error.message : undefined,
+        }, 'Bio request failed');
         return reply.code(500).send({error: 'No se pudo completar la solicitud'});
     });
 }

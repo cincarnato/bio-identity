@@ -5,19 +5,21 @@ import {Readable} from 'node:stream';
 import {BadRequestError, StoreManager} from '@drax/common-back';
 import {bioConfig} from '../config/BioConfig.js';
 
+export class BioPrivacyError extends Error {}
+
 function dataKey() {
     const key = process.env.BIO_DATA_KEY ?? '';
-    if (!/^[a-f\d]{64}$/i.test(key)) throw new Error('BIO_DATA_KEY must be 32 bytes encoded as hex');
+    if (!/^[a-f\d]{64}$/i.test(key)) throw new BioPrivacyError('BIO_DATA_KEY must be 32 bytes encoded as hex');
     return Buffer.from(key, 'hex');
 }
 
 export function privatePhotoDirectory() {
     const dir = process.env.BIO_PRIVATE_PHOTO_DIR;
-    if (!dir || !isAbsolute(dir)) throw new Error('BIO_PRIVATE_PHOTO_DIR must be absolute');
+    if (!dir || !isAbsolute(dir)) throw new BioPrivacyError('BIO_PRIVATE_PHOTO_DIR must be absolute');
     const real = resolve(dir);
     const publicRoots = [process.env.DRAX_FILE_DIR || 'files', 'public', 'out/public', 'build/public', 'front/public', 'back/src/public'];
     if (publicRoots.some(root => real === resolve(root) || real.startsWith(resolve(root) + sep))) {
-        throw new Error('Private photos require a separate directory');
+        throw new BioPrivacyError('BIO_PRIVATE_PHOTO_DIR must be outside public storage');
     }
     return real;
 }
@@ -92,7 +94,7 @@ function isJpeg(data: Buffer) {
 const photoReference = /^[a-f\d]{16}-([a-f\d-]{36})\.bio$/i;
 
 function photoFile(ref: string) {
-    if (!photoReference.test(ref)) throw new Error('Invalid private photo reference');
+    if (!photoReference.test(ref)) throw new BioPrivacyError('Invalid private photo reference');
     return join(privatePhotoDirectory(), ref);
 }
 
@@ -100,7 +102,7 @@ export async function storePhoto(data: Buffer, transactionId: string) {
     const dir = privatePhotoDirectory();
     await mkdir(dir, {recursive: true, mode: 0o700});
     if (await realpath(dir) !== dir || ((await stat(dir)).mode & 0o077) !== 0) {
-        throw new Error('Private photo directory must be canonical and accessible only to the application user');
+        throw new BioPrivacyError('BIO_PRIVATE_PHOTO_DIR must be canonical and accessible only to the application user');
     }
     const encrypted = encryptBio(data, 'photo:' + transactionId);
     const saved = await StoreManager.saveFile({
