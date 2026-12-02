@@ -2,7 +2,6 @@
 import {onMounted, ref} from 'vue'
 import menu from '../menu'
 import {IdentityProfileAvatar, IdentityProfileDrawer, useAuth} from "@drax/identity-vue";
-import {useSettingStore} from "@drax/settings-vue";
 import DarkMode from "../components/DarkMode/index.vue";
 import SidebarMenu from "../components/SidebarMenu/SidebarMenu.vue";
 import AnimatedBackground from "../components/AnimatedBackground/AnimatedBackground.vue";
@@ -10,6 +9,7 @@ import {useRouter} from "vue-router";
 import { useDarkMode } from '../composables/useDarkMode.js'
 import NotificationButton from "../modules/base/components/NotificationButton.vue"
 import { DraxAgentButton} from "@drax/ai-vue";
+import isoLogoTipo from '@/assets/IsoLogoTipo.png'
 
 const {loadDarkMode} = useDarkMode()
 
@@ -22,13 +22,8 @@ let profileDrawer = ref(false)
 let drawer = ref(false)
 
 const {push} = useRouter()
-const settingStore = useSettingStore()
 
 const {isAuthenticated} = useAuth()
-
-const appName = computed(() => {
-  return settingStore.getSettingValueByKey('AppName')
-})
 </script>
 
 <template>
@@ -42,7 +37,17 @@ const appName = computed(() => {
         <v-btn icon @click="push({name:'Root'})">
           <v-icon>mdi-home</v-icon>
         </v-btn>
-       <v-app-bar-title> {{appName}}</v-app-bar-title>
+        <v-app-bar-title class="ms-1 ms-sm-3">
+          <v-img
+            :src="isoLogoTipo"
+            alt="Bio Identity"
+            width="144"
+            max-width="100%"
+            :aspect-ratio="3"
+            class="bg-white rounded"
+            eager
+          />
+        </v-app-bar-title>
       </slot>
       <v-spacer></v-spacer>
       <slot name="toolbar-right"></slot>

@@ -1,22 +1,12 @@
 <script setup lang="ts">
 
 import {IdentityLogin} from "@drax/identity-vue";
-import {useDisplay, useTheme} from 'vuetify'
-import {computed} from 'vue'
 import {useRouter} from "vue-router";
+import isoLogoTipo from '@/assets/IsoLogoTipo.png'
 import GoogleLogin from "@/modules/google/components/GoogleLogin.vue";
 
 
 const router = useRouter()
-
-
-const {mobile} = useDisplay()
-const theme = useTheme()
-const primaryColor = computed(() => theme.current.value.colors.primary)
-const primaryColorText = computed(() => theme.current.value.colors.background)
-
-const TITLE_MAIN = import.meta.env.VITE_TITLE_MAIN || 'DRAX';
-const TITLE_SEC = import.meta.env.VITE_TITLE_SEC || 'SCAFFOLD';
 
 
 function onLoginSuccess(){
@@ -30,9 +20,15 @@ function onLoginSuccess(){
 
     <v-row justify="center" align="center">
       <v-col cols="12" sm="8" md="6" lg="5">
-        <h2 class="pb-10 text-center default-cursor" :class="mobile ? 'text-h4' : 'text-h2'">
-          <span class="pa-3 font-weight-medium rounded logo">{{ TITLE_MAIN }}</span> {{ TITLE_SEC }}
-        </h2>
+        <v-img
+          :src="isoLogoTipo"
+          alt="Bio Identity"
+          width="360"
+          max-width="100%"
+          :aspect-ratio="3"
+          class="mx-auto mb-8 bg-white rounded-lg"
+          eager
+        />
 
 
         <IdentityLogin @loginSuccess="onLoginSuccess" recovery register></IdentityLogin>
@@ -50,12 +46,4 @@ function onLoginSuccess(){
 
   </v-container>
 </template>
-
-<style scoped>
-.logo {
-  background-color: v-bind(primaryColor);
-  color: v-bind(primaryColorText) !important;
-}
-
-</style>
 
