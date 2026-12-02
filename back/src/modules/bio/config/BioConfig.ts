@@ -4,6 +4,7 @@ export const RENAPER_MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 
 const milliseconds = z.coerce.number().int().min(1).max(2_147_483_647);
 const configSchema = z.object({
+    RENAPER_SIMULATED: z.stringbool({truthy: ['true'], falsy: ['false'], case: 'sensitive'}).default(false),
     BIO_HTTP_BUDGET_MS: milliseconds.default(2500),
     BIO_WORKER_INTERVAL_MS: milliseconds.default(2000),
     BIO_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),

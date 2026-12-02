@@ -61,6 +61,7 @@ describe('Bio validation workflow', () => {
         vi.stubEnv('DRAX_FILE_DIR', photoDir);
         vi.stubEnv('DRAX_MAX_UPLOAD_SIZE', '5000000');
         vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', undefined);
+        vi.stubEnv('RENAPER_SIMULATED', undefined);
         vi.stubEnv('RENAPER_USERNAME', 'mock');
         vi.stubEnv('RENAPER_PASSWORD', 'mock-secret');
         vi.stubEnv('RENAPER_AUTH_URL', 'https://renaper.example.test/token');
@@ -356,6 +357,33 @@ describe('Bio validation workflow', () => {
             });
         } finally {
             vi.stubEnv('RENAPER_MIN_SCORE', '80');
+        }
+    });
+
+    it('completes a simulated validation without credentials or contacting RENAPER', async () => {
+        const keys = ['RENAPER_USERNAME', 'RENAPER_PASSWORD', 'RENAPER_AUTH_URL', 'RENAPER_FACIAL_VALIDATION_URL',
+            'RENAPER_MIN_SCORE', 'RENAPER_PAD_PASS'];
+        const original = keys.map(key => [key, process.env[key]] as const);
+        vi.stubEnv('RENAPER_SIMULATED', 'true');
+        for (const key of keys) vi.stubEnv(key, undefined);
+        const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected HTTP request'));
+        const log = vi.spyOn(console, 'info');
+        try {
+            const headers = {'x-test-tenant': tenant};
+            const response = await server.inject({method: 'POST', url: path, headers, payload: input});
+
+            expect(response.statusCode).toBe(200);
+            const {transactionId, status, result} = response.json();
+            expect({status, result}).toEqual({status: 'COMPLETED', result: {valid: true, score: 98}});
+            expect(fetchMock).not.toHaveBeenCalled();
+            expect(log).toHaveBeenCalledWith(expect.stringContaining('"event":"renaper_simulated"'));
+            const validation = await scoped().service().findTransaction({tenant, transactionId});
+            expect(await ValidationAttemptModel.findOne({identityValidation: validation._id}).lean()).toMatchObject({
+                attemptNumber: 1, status: 'SUCCESS',
+            });
+        } finally {
+            vi.stubEnv('RENAPER_SIMULATED', undefined);
+            for (const [key, value] of original) vi.stubEnv(key, value);
         }
     });
 

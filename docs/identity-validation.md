@@ -84,7 +84,9 @@ Cada POST aceptado crea una transacción. Esta versión no implementa `Idempoten
 
 Cada intento incluye autenticación y validación facial. Los errores del proveedor tienen etapa, código, estado HTTP y clasificación. Los reintentos respetan el mayor valor entre el intervalo configurado y `Retry-After`. Tras un error de red posterior al envío, RENAPER podría haber procesado la solicitud. El contrato disponible no establece una clave de idempotencia del proveedor.
 
-El flujo requiere `RENAPER_MIN_SCORE` y `RENAPER_PAD_PASS` configurados según el convenio de RENAPER. La validación es positiva cuando el score alcanza el umbral y el resultado PAD coincide con el valor configurado (`POSITIVO` o `NEGATIVO`). Los HTTP `401` y `412` terminan el intento como errores permanentes.
+El flujo real requiere `RENAPER_MIN_SCORE` y `RENAPER_PAD_PASS` configurados según el convenio de RENAPER. La validación es positiva cuando el score alcanza el umbral y el resultado PAD coincide con el valor configurado (`POSITIVO` o `NEGATIVO`). Los HTTP `401` y `412` terminan el intento como errores permanentes.
+
+Para probar el flujo, configurá `RENAPER_SIMULATED=true` en el entorno del backend. Las solicitudes válidas se completan con `{"valid":true,"score":98}`. Este modo funciona sin credenciales de RENAPER ni configuración de score y PAD, y registra el evento `renaper_simulated` en los logs. El valor predeterminado es `false`.
 
 El worker usa actualizaciones atómicas de MongoDB con tokens de bloqueo. La duración máxima de una llamada se limita por el plazo restante. En el despliegue standalone, si una caída interrumpe la escritura de un intento reservado, el siguiente worker conserva el número y reconcilia el historial. Una transición ya confirmada deja un marcador para finalizar la auditoría sin repetir la llamada externa. El resultado terminal y la notificación se guardan en la transición de la transacción. La ejecución externa puede repetirse si el proceso cae antes de esa escritura.
 

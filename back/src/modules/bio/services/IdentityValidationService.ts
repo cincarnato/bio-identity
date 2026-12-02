@@ -173,25 +173,30 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
             fotoBase64 = (await readPhoto(ref, scope.transactionId)).toString('base64');
             const remaining = reserved.expiresAt.getTime() - this.clock().getTime();
             if (remaining <= 0 || !(await this.validations.owns(scope, token, this.clock()))) return;
-            const decision = decisionConfigSchema.safeParse(process.env);
-            if (!decision.success) {
-                const fields = decision.error.issues.map(issue => issue.path.join('.')).join(', ');
-                throw new RenaperError('validateFacial', 'INVALID_CONFIGURATION', `configuración inválida (${fields})`, false);
+            if (options.RENAPER_SIMULATED) {
+                result = {valid: true, score: 98};
+                event(scope.transactionId, 'renaper_simulated');
+            } else {
+                const decision = decisionConfigSchema.safeParse(process.env);
+                if (!decision.success) {
+                    const fields = decision.error.issues.map(issue => issue.path.join('.')).join(', ');
+                    throw new RenaperError('validateFacial', 'INVALID_CONFIGURATION', `configuración inválida (${fields})`, false);
+                }
+                provider = this.provider();
+                const response = await provider.validateFacial({
+                    dni: input.documentNumber, sexo: input.gender, fotoBase64,
+                }, AbortSignal.timeout(Math.min(options.BIO_ATTEMPT_TIMEOUT_MS, remaining)), {
+                    transactionId: scope.transactionId, attemptNumber, sensitive: Object.values(input),
+                });
+                const pad = /^SuccessProbing\s*-\s*PAD\s*:\s*(POSITIVO|NEGATIVO)$/i.exec(response.mensaje)?.[1].toUpperCase();
+                if (!pad) {
+                    throw new RenaperError('validateFacial', 'UNRECOGNIZED_PAD', 'devolvió un resultado PAD que no se pudo interpretar', true, 200);
+                }
+                result = {
+                    valid: pad === decision.data.RENAPER_PAD_PASS && response.score >= decision.data.RENAPER_MIN_SCORE,
+                    score: response.score,
+                };
             }
-            provider = this.provider();
-            const response = await provider.validateFacial({
-                dni: input.documentNumber, sexo: input.gender, fotoBase64,
-            }, AbortSignal.timeout(Math.min(options.BIO_ATTEMPT_TIMEOUT_MS, remaining)), {
-                transactionId: scope.transactionId, attemptNumber, sensitive: Object.values(input),
-            });
-            const pad = /^SuccessProbing\s*-\s*PAD\s*:\s*(POSITIVO|NEGATIVO)$/i.exec(response.mensaje)?.[1].toUpperCase();
-            if (!pad) {
-                throw new RenaperError('validateFacial', 'UNRECOGNIZED_PAD', 'devolvió un resultado PAD que no se pudo interpretar', true, 200);
-            }
-            result = {
-                valid: pad === decision.data.RENAPER_PAD_PASS && response.score >= decision.data.RENAPER_MIN_SCORE,
-                score: response.score,
-            };
         } catch (error) {
             failure = error instanceof RenaperError
                 ? error
