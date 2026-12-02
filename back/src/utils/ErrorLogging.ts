@@ -16,14 +16,14 @@ type ErrorFields = Error & {
     errors?: unknown;
 };
 
-export function errorDetails(error: unknown, sensitive: readonly unknown[] = []) {
+export function createLogRedactor(sensitive: readonly unknown[] = []) {
     const secrets = [...sensitive, ...Object.entries(process.env)
         .filter(([key]) => /PASSWORD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|^MONGO_URI$|^BIO_DATA_KEY$|^BIO_PRIVATE_PHOTO_DIR$|^DRAX_FILE_DIR$|^RENAPER_USERNAME$/i.test(key))
         .map(([, value]) => value)]
         .filter((value): value is string => typeof value === 'string' && value.length > 0)
         .sort((a, b) => b.length - a.length);
 
-    function redact(text?: string) {
+    return function redact(text?: string) {
         if (typeof text !== 'string') return undefined;
         for (const secret of secrets) {
             text = secret.length < 4 && /^\w+$/.test(secret)
@@ -31,7 +31,11 @@ export function errorDetails(error: unknown, sensitive: readonly unknown[] = [])
                 : text.split(secret).join('[REDACTED]');
         }
         return text.replace(/\bBearer\s+[\w.+/=-]+/gi, 'Bearer [REDACTED]');
-    }
+    };
+}
+
+export function errorDetails(error: unknown, sensitive: readonly unknown[] = []) {
+    const redact = createLogRedactor(sensitive);
 
     const seen = new Set<unknown>();
     function describe(value: unknown, depth = 0): Record<string, unknown> {

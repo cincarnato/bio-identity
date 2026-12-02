@@ -80,6 +80,7 @@ describe('RenaperProvider', () => {
     });
 
     it('preserva un rechazo con score 0 y solicita otro token en cada llamada', async () => {
+        const info = vi.spyOn(console, 'info').mockImplementation(() => {});
         const provider = new RenaperProvider();
         const rejected = {valid: false, score: 0, code: 'NO_MATCH', message: 'Sin coincidencia'};
         fetchMock.mockResolvedValueOnce(Response.json({token: 'primer-token'}));
@@ -92,9 +93,14 @@ describe('RenaperProvider', () => {
         expect(fetchMock).toHaveBeenCalledTimes(4);
         expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('Authorization')).toBe('Bearer primer-token');
         expect(new Headers(fetchMock.mock.calls[3][1]?.headers).get('Authorization')).toBe('Bearer segundo-token');
+        expect(JSON.parse(info.mock.calls[1][0])).toMatchObject({
+            stage: 'VALIDATE_FACIAL', outcome: 'NOT_VALIDATED', httpStatus: 200, valid: false, score: 0, providerCode: 'NO_MATCH',
+        });
     });
 
     it('informa el fallo HTTP de autenticación y frena el flujo', async () => {
+        const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         fetchMock.mockResolvedValueOnce(Response.json({
             data: {code: 'AUTH_DENIED', message: `${username} ${password}`},
         }, {status: 401}));
@@ -102,6 +108,12 @@ describe('RenaperProvider', () => {
         await expect(new RenaperProvider().validateFacial(input))
             .rejects.toThrow(/^RENAPER authenticate HTTP 401 \(AUTH_DENIED\)$/);
         expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(info).not.toHaveBeenCalled();
+        expect(errors).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(errors.mock.calls[0][0])).toMatchObject({
+            stage: 'AUTHENTICATE', outcome: 'ERROR', httpStatus: 401, providerCode: 'AUTH_DENIED',
+            providerMessage: '[REDACTED] [REDACTED]', retryable: false,
+        });
     });
 
     it('rechaza una autenticación exitosa sin un token utilizable', async () => {

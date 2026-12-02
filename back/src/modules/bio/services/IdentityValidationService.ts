@@ -28,7 +28,7 @@ const terminal = (status: string) => ['COMPLETED', 'FAILED', 'EXPIRED'].includes
 type Clock = () => Date;
 
 function event(transactionId: string, name: string) {
-    console.info(JSON.stringify({module: 'bio', transactionId, event: name}));
+    console.info(JSON.stringify({time: new Date().toISOString(), module: 'bio', transactionId, event: name}));
 }
 
 class IdentityValidationService extends AbstractService<IIdentityValidation, IIdentityValidationCreate, IIdentityValidationUpdate> {
@@ -160,6 +160,7 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         let failure: RenaperError | undefined;
         let input: ReturnType<IdentityValidationService['readPrivateInput']>;
         let foto: string;
+        let provider: RenaperProvider | undefined;
         try {
             input = this.readPrivateInput(reserved);
             const ref = reserved.photoRef ?? reserved.input?.photoRef;
@@ -167,18 +168,23 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
             foto = (await readPhoto(ref, scope.transactionId)).toString('base64');
             const remaining = reserved.expiresAt.getTime() - this.clock().getTime();
             if (remaining <= 0 || !(await this.validations.owns(scope, token, this.clock()))) return;
-            const response = await this.provider().validateFacial({
+            provider = this.provider();
+            const response = await provider.validateFacial({
                 ...input, foto,
-            }, AbortSignal.timeout(Math.min(options.BIO_ATTEMPT_TIMEOUT_MS, remaining)));
+            }, AbortSignal.timeout(Math.min(options.BIO_ATTEMPT_TIMEOUT_MS, remaining)), {
+                transactionId: scope.transactionId, attemptNumber,
+            });
             result = {valid: response.valid, score: response.score};
         } catch (error) {
             failure = error instanceof RenaperError
                 ? error
                 : withErrorCause(new RenaperError('validateFacial', 'LOCAL_PROCESSING_ERROR', 'falló el acceso a los datos privados', true), error);
-            reportError('Bio validation attempt failed', failure, {
-                module: 'bio', transactionId: scope.transactionId, attemptNumber, stage: failure.stage,
-                errorCode: failure.errorCode, httpStatus: failure.httpStatus, retryable: failure.retryable,
-            }, [...Object.values(input ?? {}), foto]);
+            if (!provider || !(error instanceof RenaperError)) {
+                reportError('Falló el intento de validación con RENAPER.', failure, {
+                    time: this.clock().toISOString(), module: 'bio', transactionId: scope.transactionId, attemptNumber,
+                    stage: failure.stage, outcome: 'ERROR', errorCode: failure.errorCode, retryable: failure.retryable,
+                }, [...Object.values(input ?? {}), foto]);
+            }
         }
 
         const finishedAt = this.clock();

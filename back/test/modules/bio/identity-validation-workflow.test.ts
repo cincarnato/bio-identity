@@ -287,6 +287,33 @@ describe('Bio validation workflow', () => {
         }
     });
 
+    it('correlates successful RENAPER authentication with the facial HTTP failure', async () => {
+        const logs: string[] = [];
+        vi.spyOn(console, 'info').mockImplementation(entry => {logs.push(entry);});
+        vi.spyOn(console, 'error').mockImplementation(entry => {logs.push(entry);});
+        const token = 'token-de-prueba';
+        vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(Response.json({data: {token}}))
+            .mockResolvedValueOnce(Response.json({data: {
+                code: 'RNP-002', message: `No se pudo procesar ${input.documentNumber} ${input.name} ${input.foto} ${token}`,
+            }}, {status: 400}));
+
+        const response = await server.inject({method: 'POST', url: publicPath, payload: {tenantId: tenant, input, privacyAccepted: true}});
+        const {transactionId, status} = response.json();
+        expect(response.statusCode).toBe(200);
+        expect(status).toBe('FAILED');
+        const operationLogs = logs.map(entry => JSON.parse(entry))
+            .filter(log => log.transactionId === transactionId && log.provider === 'RENAPER');
+        const time = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+        expect(operationLogs).toMatchObject([
+            {transactionId, attemptNumber: 1, time, stage: 'AUTHENTICATE', outcome: 'SUCCESS', httpStatus: 200},
+            {transactionId, attemptNumber: 1, time, stage: 'VALIDATE_FACIAL', outcome: 'ERROR', httpStatus: 400,
+                providerCode: 'RNP-002', providerMessage: 'No se pudo procesar [REDACTED] [REDACTED] [REDACTED] [REDACTED]', retryable: false},
+        ]);
+        const logged = JSON.stringify(operationLogs);
+        for (const secret of [token, input.documentNumber, input.name, input.foto]) expect(logged).not.toContain(secret);
+    });
+
     it('survives a service restart, respects Retry-After and lets only one worker acquire a due retry', async () => {
         const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial')
             .mockRejectedValueOnce(new RenaperError('authenticate', 'TIMEOUT', 'falló la conexión', true))
