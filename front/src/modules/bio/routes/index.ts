@@ -5,7 +5,7 @@ const bioRoutes = [
     name: 'UserManual',
     path: '/manual-de-usuario',
     component: () => import('../pages/UserManualPage.vue'),
-    meta: {auth: false},
+    meta: {auth: true},
   },
   {
     name: 'PublicIdentityValidation',
