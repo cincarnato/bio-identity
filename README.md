@@ -10,6 +10,8 @@ El repositorio esta organizado como monorepo con tres paquetes principales:
 
 ## Validación facial con RENAPER
 
+[Manual de usuario para la web y la API](docs/manual-de-usuario.md).
+
 [Guía de integración, configuración de tenants y workers](docs/identity-validation.md).
 
 Cargá las variables `RENAPER_*` de `back/.env.example` en el entorno del backend. Las URLs del ejemplo apuntan al entorno de pruebas y el timeout predeterminado es de 10 segundos por solicitud.
