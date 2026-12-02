@@ -1,9 +1,26 @@
 export default {
+  en: {
+    bio: {
+      publicTitle: 'Identity verification', backofficeTitle: 'Identity validations',
+      manual: {title: 'User guide'},
+      attemptsTitle: 'Validation attempts',
+      summary: {
+        title: 'Validation summary', period: 'Last 30 days', total: 'Total validations',
+        completed: 'Completed', inProgress: 'In progress', unsuccessful: 'Failed or expired',
+        unavailable: 'Could not load validation statistics.', retry: 'Retry',
+      },
+    },
+  },
   es: {
     bio: {
       publicTitle: 'Validación de identidad', backofficeTitle: 'Validaciones de identidad',
-      manual: {title: 'Manual de usuario', contents: 'En esta página', openWeb: 'Abrir validación web'},
+      manual: {title: 'Manual de uso', contents: 'En esta página', openWeb: 'Abrir validación web'},
       menu: 'Registros de identidad', attemptsTitle: 'Intentos de validación',
+      summary: {
+        title: 'Resumen de validaciones', period: 'Últimos 30 días', total: 'Validaciones totales',
+        completed: 'Completadas', inProgress: 'En curso', unsuccessful: 'Fallidas o expiradas',
+        unavailable: 'No se pudieron cargar las estadísticas de validación.', retry: 'Reintentar',
+      },
       selectAttemptTenant: 'Seleccioná una organización para consultar sus intentos.',
       chooseTenant: 'Elegí la organización', tenant: 'Organización', noTenants: 'No hay organizaciones habilitadas',
       previousTenants: 'Organizaciones anteriores', moreTenants: 'Más organizaciones',

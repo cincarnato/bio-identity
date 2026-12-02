@@ -15,7 +15,7 @@ const menu: MenuItem[] = [
     auth: true,
     children: [
       {
-        icon: 'mdi-card-account-details-outline',
+        icon: 'mdi-clipboard-text-outline',
         text: 'bio.backofficeTitle',
         link: {name: 'BioBackoffice'},
         gallery: true,
@@ -31,7 +31,7 @@ const menu: MenuItem[] = [
     ],
   },
   {
-    icon: 'mdi-card-account-details-outline',
+    icon: 'mdi-face-recognition',
     text: 'bio.publicTitle',
     link: {name: 'PublicIdentityValidation'},
     gallery: true,
@@ -116,15 +116,8 @@ const menu: MenuItem[] = [
         permission: 'file:manage'
       },
       {
-        icon: 'mdi-robot',
-        text:'ailog.menu',
-        link: { name: "AILogCrudPage" },
-        gallery: true,
-        permission: 'ailog:manage'
-      },
-      {
         icon: 'mdi-lock-check',
-        text:'Password Policy',
+        text:'homePage.passwordPolicy',
         link: { name: "PasswordPolicy" },
         gallery: true,
       },
@@ -141,20 +134,20 @@ const menu: MenuItem[] = [
         text: 'bio.manual.title',
         link: {name: 'UserManual'},
         gallery: true,
-        auth: false,
+        auth: true,
       },
       {
         icon: 'mdi-information-outline',
-        text:'POLITICA PRIVACIDAD',
+        text:'homePage.privacyPolicy',
         link: { name: "PoliticaPrivacidad" },
-        gallery: true,
+        gallery: false,
         auth: true
       },
       {
         icon: 'mdi-frequently-asked-questions',
-        text:'CONDICIONES SERVICIO',
+        text:'homePage.serviceTerms',
         link: { name: "CondicionesServicio" },
-        gallery: true,
+        gallery: false,
         auth: true
       },
     ]

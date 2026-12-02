@@ -55,6 +55,7 @@ interface BioAttemptRecord extends BioAttempt {
   identityValidation: {_id: string; transactionId: string}
 }
 interface BioPage<T> { items: T[]; total: number }
+interface BioMetrics {byStatus: Partial<Record<BioStatus, number>>}
 
 const publicPath = '/api/public/identity-validations'
 const backoffice = '/api/bio/backoffice/validations'
@@ -78,6 +79,7 @@ export const bioProvider = {
   poll: (id: string, token: string, signal?: AbortSignal) =>
     publicRequest<PublicValidation>(publicPath + '/' + id, {signal}, token),
   search: async (filters: object) => await http().post(backoffice + '/search', filters) as BioPage<BioRecord>,
+  metrics: async () => await http().get(backoffice + '/metrics') as BioMetrics,
   detail: async (id: string) => await http().get(backoffice + '/' + id) as BioRecord,
   attempts: async (id: string, page: number) => await http().get(backoffice + '/' + id + '/attempts', {
     params: {page: String(page), limit: '25'},
