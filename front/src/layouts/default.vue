@@ -4,7 +4,6 @@ import menu from '../menu'
 import {IdentityProfileAvatar, IdentityProfileDrawer, useAuth} from "@drax/identity-vue";
 import DarkMode from "../components/DarkMode/index.vue";
 import SidebarMenu from "../components/SidebarMenu/SidebarMenu.vue";
-import {useRouter} from "vue-router";
 import { useDarkMode } from '../composables/useDarkMode.js'
 import NotificationButton from "../modules/base/components/NotificationButton.vue"
 import isoLogoTipo from '@/assets/IsoLogoTipo.png'
@@ -19,8 +18,6 @@ onMounted(() => {
 let profileDrawer = ref(false)
 let drawer = ref(false)
 
-const {push} = useRouter()
-
 const {isAuthenticated} = useAuth()
 </script>
 
@@ -32,19 +29,16 @@ const {isAuthenticated} = useAuth()
     <v-app-bar v-if="isAuthenticated()" class="border-b">
       <v-app-bar-nav-icon :aria-label="$t('shell.navigation')" :aria-expanded="drawer" @click="drawer=!drawer" />
       <slot name="toolbar-left">
-        <v-btn icon :aria-label="$t('shell.home')" @click="push({name:'Root'})">
-          <v-icon>mdi-home</v-icon>
-        </v-btn>
         <v-app-bar-title class="ms-1 ms-sm-3">
-          <v-img
-            :src="isoLogoTipo"
-            alt="Bio Identity"
-            width="144"
-            max-width="100%"
-            :aspect-ratio="3"
-            class="brand-logo rounded-control"
-            eager
-          />
+          <router-link :to="{ name: 'Root' }" :aria-label="$t('shell.home')" class="d-block" style="max-width: 144px">
+            <v-img
+              :src="isoLogoTipo"
+              alt="Bio Identity"
+              :aspect-ratio="3"
+              class="brand-logo rounded-control"
+              eager
+            />
+          </router-link>
         </v-app-bar-title>
       </slot>
       <v-spacer v-if="$slots['toolbar-left']" />
