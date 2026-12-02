@@ -5,6 +5,7 @@ import Fastify from 'fastify';
 import {Rbac, TenantModel, TenantPermissions} from '@drax/identity-back';
 import {LoadCommonConfigFromEnv} from '@drax/common-back';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {installHttpErrorLogging, withErrorCause} from '../../../src/utils/ErrorLogging.js';
 import {IdentityValidationModel} from '../../../src/modules/bio/models/IdentityValidationModel.js';
 import {ValidationAttemptModel} from '../../../src/modules/bio/models/ValidationAttemptModel.js';
 import {RenaperProvider, RenaperError} from '../../../src/modules/bio/provider/RenaperProvider.js';
@@ -162,17 +163,19 @@ describe('Bio validation workflow', () => {
         expect((await server.inject({method: 'POST', url: path, headers: {'x-test-tenant': tenant}, payload: {...input, tenant: other}})).statusCode).toBe(400);
     });
 
-    it('logs safe diagnostics for public submission failures before calling RENAPER', async () => {
+    it('logs HTTP failures and their causes without exposing the public submission', async () => {
         const logs: Record<string, unknown>[] = [];
         const loggingServer = Fastify({
             logger: {stream: {
                 write(message: string) {
                     const log = JSON.parse(message);
-                    if (log.msg === 'Bio request failed') logs.push(log);
+                    if (['HTTP request failed', 'HTTP error response'].includes(log.msg)) logs.push(log);
                 },
             }},
         });
+        installHttpErrorLogging(loggingServer);
         loggingServer.setValidatorCompiler(() => () => true);
+        loggingServer.get('/error-response', async (_request, reply) => reply.code(429).send({error: 'Demasiadas solicitudes'}));
         const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial');
         const key = process.env.BIO_DATA_KEY;
         const occupiedPath = join(photoDir, 'occupied');
@@ -191,17 +194,29 @@ describe('Bio validation workflow', () => {
             vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', occupiedPath);
             const storageFailure = await loggingServer.inject(request);
 
-            for (const response of [withoutKey, withoutDir, storageFailure]) {
+            vi.spyOn(IdentityValidationService.prototype, 'submit').mockRejectedValueOnce(withErrorCause(
+                new Error('Database write failed'), new Error(`Connection closed while saving ${input.documentNumber}`),
+            ));
+            const unexpectedFailure = await loggingServer.inject(request);
+            const invalidRequest = await loggingServer.inject({...request, payload: {...request.payload, privacyAccepted: false}});
+            const rateLimited = await loggingServer.inject('/error-response');
+
+            for (const response of [withoutKey, withoutDir, storageFailure, unexpectedFailure]) {
                 expect(response.statusCode).toBe(500);
                 expect(response.json()).toEqual({error: 'No se pudo completar la solicitud'});
             }
+            expect(invalidRequest.statusCode).toBe(400);
+            expect(rateLimited.statusCode).toBe(429);
             expect(logs).toMatchObject([
                 {
-                    reqId: expect.any(String), method: 'POST', route: publicPath, errorType: 'BioPrivacyError',
-                    reason: 'BIO_DATA_KEY must be 32 bytes encoded as hex',
+                    reqId: expect.any(String), method: 'POST', route: publicPath,
+                    error: {type: 'BioPrivacyError', message: 'BIO_DATA_KEY must be 32 bytes encoded as hex', stack: expect.any(String)},
                 },
-                {route: publicPath, reason: 'BIO_PRIVATE_PHOTO_DIR must be absolute'},
-                {route: publicPath, errorCode: 'EEXIST'},
+                {route: publicPath, error: {message: 'BIO_PRIVATE_PHOTO_DIR must be absolute'}},
+                {route: publicPath, error: {code: 'EEXIST'}},
+                {route: publicPath, error: {message: 'Database write failed', cause: {message: 'Connection closed while saving [REDACTED]'}}},
+                {route: publicPath, error: {statusCode: 400, cause: {issues: [{path: ['privacyAccepted']}]}}},
+                {route: '/error-response', statusCode: 429, error: {message: 'Demasiadas solicitudes'}},
             ]);
             const logged = JSON.stringify(logs);
             for (const value of [key, occupiedPath, input.documentNumber, input.foto]) expect(logged).not.toContain(value);
@@ -237,6 +252,7 @@ describe('Bio validation workflow', () => {
 
     it('recovers an interrupted audit write without redoing a validation with a committed outcome', async () => {
         const provider = vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: true, score: 80});
+        const logged = vi.spyOn(console, 'error');
         vi.spyOn(ValidationAttemptServiceFactory.instance, 'finish').mockRejectedValueOnce(new Error('database paused'));
         const timeline = scoped();
         const created = await timeline.service().submit(tenant, 'API', input);
@@ -246,6 +262,7 @@ describe('Bio validation workflow', () => {
         expect((await timeline.service().findTransaction(scope)).attemptCompletion).toBeUndefined();
         expect(await ValidationAttemptModel.findOne({identityValidation: created._id}).lean()).toMatchObject({status: 'SUCCESS'});
         expect(provider).toHaveBeenCalledOnce();
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining('database paused'));
     });
 
     it('returns 202 while an immediate attempt is running and supports public polling to a result', async () => {

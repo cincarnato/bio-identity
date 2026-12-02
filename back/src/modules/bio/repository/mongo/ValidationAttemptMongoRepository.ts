@@ -1,5 +1,6 @@
 import {mongoose} from '@drax/common-back';
 import {AbstractMongoRepository} from '@drax/crud-back';
+import {reportError} from '../../../../utils/ErrorLogging.js';
 import {ValidationAttemptModel} from '../../models/ValidationAttemptModel.js';
 import type {IValidationAttemptRepository, IValidationAttemptInsert} from '../../interfaces/IValidationAttemptRepository.js';
 import type {IValidationAttempt, IValidationAttemptUpdate} from '../../interfaces/IValidationAttempt.js';
@@ -45,7 +46,10 @@ class ValidationAttemptMongoRepository
         };
         // A reserved counter may survive a crash before the insert. Restore it once.
         await ValidationAttemptModel.updateOne(key, {$setOnInsert: {...key, startedAt, ...interrupted}}, {upsert: true})
-            .catch(error => { if (error?.code !== 11000) throw error; });
+            .catch(error => {
+                if (error?.code !== 11000) throw error;
+                reportError('Bio attempt was restored concurrently', error, {module: 'bio', attemptNumber});
+            });
         await ValidationAttemptModel.updateMany(
             {tenant, identityValidation, attemptNumber: {$lte: attemptNumber}, status: 'PROCESSING'},
             {$set: interrupted},

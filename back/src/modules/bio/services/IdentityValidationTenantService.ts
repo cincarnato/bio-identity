@@ -1,12 +1,17 @@
 import {BadRequestError, ForbiddenError, NotFoundError} from '@drax/common-back';
 import {TenantPermissions, TenantServiceFactory} from '@drax/identity-back';
 import type {IRbac, ITenant} from '@drax/identity-share';
+import {reportError, withErrorCause} from '../../../utils/ErrorLogging.js';
 import {webhookUrl} from '../webhook/WebhookUrl.js';
 import {IdentityValidationTenantConfigSchema, IdentityValidationTenantCustomSchema} from '../schemas/IdentityValidationTenantConfigSchema.js';
 
 export function readTenantValidationConfig(tenant: ITenant | null) {
-    const config = tenant && IdentityValidationTenantCustomSchema.safeParse(tenant.custom);
-    return config && config.success ? config.data.identityValidation : IdentityValidationTenantConfigSchema.parse({});
+    if (tenant?.custom != null) {
+        const config = IdentityValidationTenantCustomSchema.safeParse(tenant.custom);
+        if (config.success) return config.data.identityValidation;
+        reportError('Bio tenant settings are invalid', config.error, {module: 'bio'});
+    }
+    return IdentityValidationTenantConfigSchema.parse({});
 }
 
 export async function tenantValidationConfig(tenantId: string) {
@@ -63,13 +68,13 @@ export function validateTenantValidationConfig(data: unknown, tenantId?: string)
         ? {...data, webhookUrl: optionalText(data['webhookUrl']), webhookSecretRef: optionalText(data['webhookSecretRef'])}
         : data;
     const parsed = IdentityValidationTenantConfigSchema.safeParse(config);
-    if (!parsed.success) throw new BadRequestError('Configuración de validación inválida');
+    if (!parsed.success) throw withErrorCause(new BadRequestError('Configuración de validación inválida'), parsed.error);
     if (!tenantId && (parsed.data.webhookUrl || parsed.data.webhookSecretRef)) {
         throw new BadRequestError('Guardá el tenant antes de configurar el webhook');
     }
     if (parsed.data.webhookUrl) {
         try { webhookUrl(parsed.data.webhookUrl); }
-        catch { throw new BadRequestError('El webhook requiere una URL HTTPS pública'); }
+        catch (cause) { throw withErrorCause(new BadRequestError('El webhook requiere una URL HTTPS pública'), cause); }
         const secret = webhookSecret(tenantId, parsed.data.webhookSecretRef);
         if (!secret || Buffer.byteLength(secret) < 32) throw new BadRequestError('Referencia de firma inválida para el tenant');
     }

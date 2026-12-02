@@ -129,7 +129,16 @@ describe('RenaperProvider', () => {
     it('conserva el estado HTTP cuando el cuerpo del error no es JSON', async () => {
         fetchMock.mockResolvedValueOnce(new Response('<html>Servicio no disponible</html>', {status: 502}));
 
-        await expect(new RenaperProvider().authenticate()).rejects.toThrow(/^RENAPER authenticate HTTP 502$/);
+        await expect(new RenaperProvider().authenticate()).rejects.toMatchObject({
+            message: 'RENAPER authenticate HTTP 502', httpStatus: 502, cause: expect.any(SyntaxError),
+        });
+    });
+
+    it('conserva el error de red como causa del fallo de RENAPER', async () => {
+        const cause = new Error('Connection refused');
+        fetchMock.mockRejectedValueOnce(cause);
+
+        await expect(new RenaperProvider().authenticate()).rejects.toMatchObject({errorCode: 'NETWORK_ERROR', cause});
     });
 
     it('rechaza un JSON inválido sin incluir el cuerpo de la respuesta en el error', async () => {

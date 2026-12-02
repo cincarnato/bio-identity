@@ -21,6 +21,7 @@ import {
     UploadFileError
 } from "@drax/common-back";
 import pino from 'pino'
+import {installHttpErrorLogging} from '../utils/ErrorLogging.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -170,8 +171,8 @@ class FastifyServer {
 
 
     setupErrorHandler(){
+        installHttpErrorLogging(this.fastifyServer);
         this.fastifyServer.setErrorHandler((e, request, reply) => {
-            console.error("FastifyServer Error Handler ",e)
             if(
                 e instanceof ValidationError ||
                 e instanceof NotFoundError ||

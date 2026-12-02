@@ -1,5 +1,6 @@
 import GoogleAuthServiceFactory from "../factory/GoogleAuthServiceFactory.js";
 import {BadCredentialsError, RoleServiceFactory, UserServiceFactory} from "@drax/identity-back";
+import {logRequestError} from '../../../utils/ErrorLogging.js';
 
 class GoogleController {
 
@@ -37,10 +38,10 @@ class GoogleController {
 
 
         }catch (e){
-            console.error('/api/google/login error', e)
+            logRequestError(request, e);
             if (e instanceof BadCredentialsError) {
                 reply.code(401)
-                reply.send({error: e.message})
+                return reply.send({error: e.message})
             }
             reply.code(500)
             reply.send({error: 'error.server'})

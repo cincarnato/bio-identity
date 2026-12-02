@@ -1,6 +1,7 @@
 import {createHmac, randomUUID} from 'node:crypto';
 import {Resolver} from 'node:dns/promises';
 import {request} from 'node:https';
+import {reportError} from '../../../utils/ErrorLogging.js';
 import {bioConfig} from '../config/BioConfig.js';
 import {retryAfterMs} from '../provider/RenaperProvider.js';
 import type IdentityValidationMongoRepository from '../repository/mongo/IdentityValidationMongoRepository.js';
@@ -62,6 +63,7 @@ export class IdentityValidationWebhookService {
         if (!record) return;
 
         const secret = webhookSecret(scope.tenant, config.webhookSecretRef);
+        const context = {module: 'bio', transactionId: scope.transactionId};
         let status: 'DELIVERED' | 'FAILED' | 'PENDING' = 'FAILED';
         let retryAfter = 0;
         if (config.webhookUrl && secret && Buffer.byteLength(secret) >= 32) {
@@ -89,10 +91,16 @@ export class IdentityValidationWebhookService {
                 }, AbortSignal.timeout(Math.min(timeout, remaining)));
                 if (response.status >= 200 && response.status < 300) status = 'DELIVERED';
                 else if ([408, 425, 429].includes(response.status) || response.status >= 500) status = 'PENDING';
+                if (status !== 'DELIVERED') {
+                    reportError('Bio webhook rejected', new Error(`Webhook responded with HTTP ${response.status}`), context);
+                }
                 retryAfter = response.retryAfter ?? 0;
             } catch (error) {
+                reportError('Bio webhook failed', error, context, [config.webhookUrl, secret]);
                 if (!(error instanceof WebhookUrlError)) status = 'PENDING';
             }
+        } else {
+            reportError('Bio webhook failed', new Error('Webhook URL or signing secret is missing or invalid'), context);
         }
 
         const finishedAt = this.clock();

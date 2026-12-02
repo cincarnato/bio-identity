@@ -3,6 +3,7 @@ import {mkdir, opendir, readFile, realpath, stat, unlink} from 'node:fs/promises
 import {isAbsolute, join, resolve, sep} from 'node:path';
 import {Readable} from 'node:stream';
 import {BadRequestError, StoreManager} from '@drax/common-back';
+import {reportError} from '../../../utils/ErrorLogging.js';
 import {bioConfig} from '../config/BioConfig.js';
 
 export class BioPrivacyError extends Error {}
@@ -121,6 +122,7 @@ export async function readPhoto(ref: string, transactionId: string) {
 export async function removePhoto(ref: string) {
     await unlink(photoFile(ref)).catch(error => {
         if (!StoreManager.isFileNotFoundError(error)) throw error;
+        reportError('Bio photo already absent during deletion', error, {module: 'bio'}, [ref]);
     });
 }
 
@@ -128,6 +130,7 @@ export async function sweepOrphanPhotos(isReferenced: (transactionId: string, re
     const root = privatePhotoDirectory();
     const directory = await opendir(root).catch(error => {
         if (!StoreManager.isFileNotFoundError(error)) throw error;
+        reportError('Bio photo directory is missing during cleanup', error, {module: 'bio'});
     });
     if (!directory) return;
     const cutoff = Date.now() - 86_400_000;
@@ -136,6 +139,7 @@ export async function sweepOrphanPhotos(isReferenced: (transactionId: string, re
         if (!item.isFile() || !reference) continue;
         const file = await stat(photoFile(item.name)).catch(error => {
             if (!StoreManager.isFileNotFoundError(error)) throw error;
+            reportError('Bio photo disappeared during cleanup', error, {module: 'bio', transactionId: reference[1]}, [item.name]);
         });
         if (file && file.mtimeMs < cutoff && !await isReferenced(reference[1], item.name)) await removePhoto(item.name);
     }

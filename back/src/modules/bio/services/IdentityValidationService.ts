@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {BadRequestError, NotFoundError, ZodErrorToValidationError} from '@drax/common-back';
 import {AbstractService} from '@drax/crud-back';
 import {z} from 'zod';
+import {reportError, withErrorCause} from '../../../utils/ErrorLogging.js';
 import {bioConfig} from '../config/BioConfig.js';
 import ValidationAttemptServiceFactory from '../factory/services/ValidationAttemptServiceFactory.js';
 import type {IIdentityValidation, IIdentityValidationCreate, IIdentityValidationUpdate, ValidationSource} from '../interfaces/IIdentityValidation.js';
@@ -55,7 +56,7 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
     async submit(tenant: string, source: ValidationSource, body: unknown) {
         const config = await assertTenantValidation(tenant, source);
         const parsed = submissionSchema.safeParse(body);
-        if (!parsed.success) throw new BadRequestError('Los datos de validación tienen un formato inválido');
+        if (!parsed.success) throw withErrorCause(new BadRequestError('Los datos de validación tienen un formato inválido'), parsed.error);
         const {foto, ...input} = parsed.data;
         const photo = decodePhoto(foto);
         const transactionId = randomUUID();
@@ -73,14 +74,19 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
                 webhookStatus: config.webhookUrl && config.webhookSecretRef ? 'WAITING_RESULT' : 'NOT_REQUIRED',
             });
         } catch (error) {
+            const context = {module: 'bio', transactionId};
+            reportError('Bio validation insert failed', error, context, Object.values(parsed.data));
             // A network failure can occur after MongoDB committed the insert.
-            const persisted = await this.validations.byTransaction(scope).catch(() => undefined);
-            if (persisted === null) await removePhoto(photoRef).catch(() => event(transactionId, 'photo_cleanup_deferred'));
+            const persisted = await this.validations.byTransaction(scope).catch(cause => {
+                reportError('Bio could not check whether the validation was saved', cause, context);
+                return undefined;
+            });
+            if (persisted === null) await removePhoto(photoRef).catch(cause => reportError('Bio photo cleanup deferred', cause, context));
             if (!persisted) throw error;
         }
 
         event(transactionId, 'created');
-        const processing = this.process(scope).catch(() => event(transactionId, 'processing_interrupted'));
+        const processing = this.process(scope).catch(error => reportError('Bio processing interrupted', error, {module: 'bio', transactionId}));
         const budget = bioConfig().BIO_HTTP_BUDGET_MS;
         let timer: ReturnType<typeof setTimeout>;
         try {
@@ -151,11 +157,13 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
 
         let result: IIdentityValidation['result'];
         let failure: RenaperError | undefined;
+        let input: ReturnType<IdentityValidationService['readPrivateInput']>;
+        let foto: string;
         try {
-            const input = this.readPrivateInput(reserved);
+            input = this.readPrivateInput(reserved);
             const ref = reserved.photoRef ?? reserved.input?.photoRef;
             if (!input || !ref) throw new RenaperError('validateFacial', 'MISSING_INPUT', 'faltan datos de la operación', false);
-            const foto = (await readPhoto(ref, scope.transactionId)).toString('base64');
+            foto = (await readPhoto(ref, scope.transactionId)).toString('base64');
             const remaining = reserved.expiresAt.getTime() - this.clock().getTime();
             if (remaining <= 0 || !(await this.validations.owns(scope, token, this.clock()))) return;
             const response = await this.provider().validateFacial({
@@ -165,7 +173,11 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         } catch (error) {
             failure = error instanceof RenaperError
                 ? error
-                : new RenaperError('validateFacial', 'LOCAL_PROCESSING_ERROR', 'falló el acceso a los datos privados', true);
+                : withErrorCause(new RenaperError('validateFacial', 'LOCAL_PROCESSING_ERROR', 'falló el acceso a los datos privados', true), error);
+            reportError('Bio validation attempt failed', failure, {
+                module: 'bio', transactionId: scope.transactionId, attemptNumber, stage: failure.stage,
+                errorCode: failure.errorCode, httpStatus: failure.httpStatus, retryable: failure.retryable,
+            }, [...Object.values(input ?? {}), foto]);
         }
 
         const finishedAt = this.clock();

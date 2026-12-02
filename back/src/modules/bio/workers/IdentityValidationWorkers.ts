@@ -1,4 +1,5 @@
 import type {FastifyPluginAsync} from 'fastify';
+import {errorDetails} from '../../../utils/ErrorLogging.js';
 import IdentityValidationServiceFactory from '../factory/services/IdentityValidationServiceFactory.js';
 import IdentityValidationMongoRepository from '../repository/mongo/IdentityValidationMongoRepository.js';
 import type {Job, Scope} from '../repository/mongo/IdentityValidationMongoRepository.js';
@@ -7,7 +8,11 @@ import {bioConfig} from '../config/BioConfig.js';
 import {removePhoto, sweepOrphanPhotos} from '../storage/IdentityValidationPrivacy.js';
 
 export const IdentityValidationWorkers: FastifyPluginAsync = async (fastify) => {
-    if (process.env.BIO_WORKERS_ENABLED === 'false' || !process.env.BIO_DATA_KEY) return;
+    if (process.env.BIO_WORKERS_ENABLED === 'false') return;
+    if (!process.env.BIO_DATA_KEY) {
+        fastify.log.error('Bio workers could not start because BIO_DATA_KEY is missing');
+        return;
+    }
     const config = bioConfig();
     const repository = new IdentityValidationMongoRepository();
     const service = IdentityValidationServiceFactory.instance;
@@ -35,18 +40,20 @@ export const IdentityValidationWorkers: FastifyPluginAsync = async (fastify) => 
         for (let i = 0; i < ordered.length; i += config.BIO_WORKER_CONCURRENCY) {
             await Promise.all(ordered.slice(i, i + config.BIO_WORKER_CONCURRENCY).map(item => action({
                 transactionId: item.transactionId, tenant: item.tenant.toString(),
-            }, item.photoRef).catch(() => fastify.log.error({job, transactionId: item.transactionId}, 'Bio job failed'))));
+            }, item.photoRef).catch(error => fastify.log.error({
+                job, transactionId: item.transactionId, error: errorDetails(error, [item.photoRef]),
+            }, 'Bio job failed'))));
         }
     }
 
     let timers: ReturnType<typeof setInterval>[] = [];
     const pending = new Set<Promise<unknown>>();
-    function start(run: () => Promise<unknown>, interval = config.BIO_WORKER_INTERVAL_MS) {
+    function start(job: string, run: () => Promise<unknown>, interval = config.BIO_WORKER_INTERVAL_MS) {
         let running = false;
         const tick = () => {
             if (running) return;
             running = true;
-            const operation = run().catch(() => fastify.log.error('Bio worker scan failed')).finally(() => {
+            const operation = run().catch(error => fastify.log.error({job, error: errorDetails(error)}, 'Bio worker scan failed')).finally(() => {
                 running = false;
                 pending.delete(operation);
             });
@@ -57,12 +64,12 @@ export const IdentityValidationWorkers: FastifyPluginAsync = async (fastify) => 
     }
 
     fastify.addHook('onReady', async () => {
-        start(() => sweepOrphanPhotos((id, ref) => repository.hasPhotoReference(id, ref)), 3_600_000);
-        start(() => scan('audit', scope => service.settlePendingAttempt(scope)));
-        start(() => scan('expiry', scope => service.process(scope)));
-        start(() => scan('validation', scope => service.process(scope)));
-        start(() => scan('webhook', scope => webhook.process(scope)));
-        start(async () => {
+        start('orphan photos', () => sweepOrphanPhotos((id, ref) => repository.hasPhotoReference(id, ref)), 3_600_000);
+        start('audit', () => scan('audit', scope => service.settlePendingAttempt(scope)));
+        start('expiry', () => scan('expiry', scope => service.process(scope)));
+        start('validation', () => scan('validation', scope => service.process(scope)));
+        start('webhook', () => scan('webhook', scope => webhook.process(scope)));
+        start('retention', async () => {
             await scan('photo', async (scope, photoRef) => {
                 await removePhoto(photoRef);
                 await repository.removePhotoReference(scope, photoRef);

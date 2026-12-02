@@ -1,5 +1,6 @@
 import OperationFailError from '@drax/common-back/dist/errors/OperationFailError.js';
 import {z} from 'zod';
+import {withErrorCause} from '../../../utils/ErrorLogging.js';
 
 const requiredCredential = z.string().refine(value => value.trim().length > 0);
 const serviceUrl = z.url({protocol: /^https?$/});
@@ -130,13 +131,19 @@ export class RenaperProvider {
         let response: Response;
         try {
             response = await fetch(url, {...request, method: 'POST', signal, redirect: 'manual'});
-        } catch {
+        } catch (cause) {
             const reason = signal.aborted ? 'superó el tiempo de espera' : 'falló la conexión';
-            throw new RenaperError(stage, signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR', reason, true);
+            throw withErrorCause(new RenaperError(stage, signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR', reason, true), cause);
         }
 
-        const payload: unknown = await response.json().catch(() => undefined);
-        if (signal.aborted) throw new RenaperError(stage, 'TIMEOUT', 'superó el tiempo de espera', true, response.status);
+        let parseError: unknown;
+        const payload: unknown = await response.json().catch(cause => {
+            parseError = cause;
+            return undefined;
+        });
+        if (signal.aborted) {
+            throw withErrorCause(new RenaperError(stage, 'TIMEOUT', 'superó el tiempo de espera', true, response.status), parseError ?? signal.reason);
+        }
         if (!response.ok) {
             const data = envelopeSchema.safeParse(payload).data?.data;
             const code = serviceErrorSchema.safeParse(payload).data?.code
@@ -147,15 +154,16 @@ export class RenaperProvider {
                 ...sensitiveValues];
             const safeCode = /^[a-z0-9_.-]{1,64}$/i.test(codeText)
                 && !secrets.some(value => value?.trim().toLowerCase() === codeText.toLowerCase());
-            throw new RenaperError(
+            const error = new RenaperError(
                 stage, safeCode ? codeText : 'HTTP_ERROR', `HTTP ${response.status}${safeCode ? ` (${codeText})` : ''}`,
                 retryableResponse(stage, response.status), response.status, retryAfterMs(response.headers.get('retry-after')),
             );
+            throw parseError ? withErrorCause(error, parseError) : error;
         }
 
         if (payload === undefined) {
             const reason = signal.aborted ? 'superó el tiempo de espera' : 'devolvió JSON inválido';
-            throw new RenaperError(stage, 'INVALID_RESPONSE', reason, true, response.status);
+            throw withErrorCause(new RenaperError(stage, 'INVALID_RESPONSE', reason, true, response.status), parseError);
         }
         return payload;
     }
