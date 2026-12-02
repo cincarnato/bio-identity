@@ -1,27 +1,56 @@
 <script setup lang="ts">
-import {onMounted, onUnmounted, reactive, ref} from 'vue'
+import {computed, onMounted, onUnmounted, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
+import {useRouter} from 'vue-router'
 import FacialCapture from '../components/FacialCapture.vue'
 import BioStatusChip from '../components/BioStatusChip.vue'
 import {bioProvider, type BioInput, type BioTenant, type PublicValidation} from '../providers/BioProvider'
 
+const props = defineProps<{tenantId?: string}>()
 const {t} = useI18n()
+const router = useRouter()
+const firstStep = props.tenantId ? 2 : 1
 const tenants = ref<BioTenant[]>([])
 const tenant = ref('')
+const tenantName = ref('')
+const tenantUnavailable = ref(false)
 const tenantPage = ref(1)
 const loadingTenants = ref(false)
-const step = ref(1)
+const step = ref(firstStep)
 const photo = ref('')
 const accepted = ref(false)
 const busy = ref(false)
 const error = ref('')
 const result = ref<PublicValidation>()
 const copied = ref(false)
+const linkFeedback = ref<'copied' | 'failed'>()
+const tenantLink = computed(() => {
+  if (!tenant.value) return ''
+  const {href} = router.resolve({name: 'PublicTenantIdentityValidation', params: {tenantId: tenant.value}})
+  return new URL(href, window.location.origin).href
+})
+watch(tenant, () => { linkFeedback.value = undefined })
 const emptyInput: BioInput = {documentNumber: '', idTramite: '', gender: '', birthDate: '', name: '', lastName: ''}
 const input = reactive({...emptyInput})
 let timer: ReturnType<typeof setTimeout> | undefined
 let polling: AbortController | undefined
 let disposed = false
+
+async function loadTenant(id: string) {
+  loadingTenants.value = true
+  error.value = ''
+  try {
+    const organization = await bioProvider.tenant(id)
+    tenant.value = organization._id
+    tenantName.value = organization.name
+  } catch (failure) {
+    const status = failure instanceof Error ? failure.message : ''
+    tenantUnavailable.value = status === '400' || status === '404'
+    error.value = t(tenantUnavailable.value ? 'bio.tenantUnavailable' : status === '429' ? 'bio.rateLimit' : 'bio.networkError')
+  } finally {
+    loadingTenants.value = false
+  }
+}
 
 async function loadTenants(page = tenantPage.value) {
   loadingTenants.value = true
@@ -64,7 +93,7 @@ function advance() {
 }
 
 async function submit() {
-  if (!accepted.value || !photo.value || busy.value) return
+  if (!tenant.value || !accepted.value || !photo.value || busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -73,9 +102,20 @@ async function submit() {
     photo.value = ''
     schedulePolling()
   } catch (failure) {
-    error.value = t(failure instanceof Error && failure.message === '429' ? 'bio.rateLimit' : 'bio.submitError')
+    const status = failure instanceof Error ? failure.message : ''
+    error.value = t(status === '429' ? 'bio.rateLimit' : status === '403' ? 'bio.tenantUnavailable' : 'bio.submitError')
   } finally {
     busy.value = false
+  }
+}
+
+async function copyTenantLink() {
+  const link = tenantLink.value
+  try {
+    await navigator.clipboard.writeText(link)
+    if (link === tenantLink.value) linkFeedback.value = 'copied'
+  } catch {
+    if (link === tenantLink.value) linkFeedback.value = 'failed'
   }
 }
 
@@ -93,18 +133,21 @@ function reset() {
   copied.value = false
   accepted.value = false
   result.value = undefined
-  step.value = 1
+  step.value = firstStep
   error.value = ''
 }
 
-onMounted(() => loadTenants())
+onMounted(() => props.tenantId ? loadTenant(props.tenantId) : loadTenants())
 onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
 </script>
 
 <template>
   <v-container class="py-8 py-md-12" style="max-width: 690px">
     <div class="d-flex align-start align-sm-center justify-space-between flex-wrap ga-2 mb-6">
-      <h1 class="text-h4 font-weight-bold">{{ t('bio.publicTitle') }}</h1>
+      <div>
+        <h1 class="text-h4 font-weight-bold">{{ t('bio.publicTitle') }}</h1>
+        <p v-if="tenantName" class="text-subtitle-1 mt-2">{{ t('bio.organizationName', {name: tenantName}) }}</p>
+      </div>
       <v-btn :to="{name: 'UserManual'}" variant="text" prepend-icon="mdi-book-open-page-variant-outline">
         {{ t('bio.manual.title') }}
       </v-btn>
@@ -122,8 +165,12 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
         <v-btn v-if="['EXPIRED', 'FAILED'].includes(result.status) || (result.status === 'COMPLETED' && !result.valid)"
                color="retry" variant="text" class="ml-2" @click="reset">{{ t('bio.restart') }}</v-btn>
       </template>
+      <template v-else-if="tenantId && !tenant">
+        <v-progress-linear v-if="loadingTenants" indeterminate color="primary" :aria-label="t('bio.loadingTenant')" />
+        <v-btn v-else-if="!tenantUnavailable" color="retry" variant="text" @click="loadTenant(tenantId)">{{ t('bio.retry') }}</v-btn>
+      </template>
       <v-form v-else @submit.prevent="step === 3 ? submit() : advance()">
-        <v-progress-linear :model-value="step * 100 / 3" color="primary" rounded class="mb-5" />
+        <v-progress-linear :model-value="(step - firstStep + 1) * 100 / (4 - firstStep)" color="primary" rounded class="mb-5" />
         <template v-if="step === 1">
           <h2 class="text-h6 mb-4">{{ t('bio.chooseTenant') }}</h2>
           <v-select v-model="tenant" :items="tenants" item-title="name" item-value="_id" :label="t('bio.tenant')"
@@ -133,6 +180,14 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
             <v-btn v-if="tenants.length === 100" variant="text" :disabled="loadingTenants" @click="loadTenants(tenantPage + 1)">{{ t('bio.moreTenants') }}</v-btn>
             <v-btn v-if="error" color="retry" variant="text" @click="loadTenants()">{{ t('bio.retry') }}</v-btn>
           </div>
+          <v-text-field v-if="tenantLink" class="mt-3" :model-value="tenantLink" :label="t('bio.tenantLink')" readonly
+                        :error-messages="linkFeedback === 'failed' ? t('bio.tenantLinkCopyError') : undefined"
+                        :messages="linkFeedback === 'copied' ? t('bio.tenantLinkCopied') : undefined">
+            <template #append-inner>
+              <v-btn icon="mdi-content-copy" variant="text" size="small" :aria-label="t('bio.copyTenantLink')"
+                     :title="t('bio.copyTenantLink')" @click="copyTenantLink" />
+            </template>
+          </v-text-field>
         </template>
         <template v-if="step === 2">
           <h2 class="text-h6 mb-4">{{ t('bio.personalDetails') }}</h2>
@@ -154,7 +209,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
           <v-checkbox v-model="accepted" :label="t('bio.consent')" density="compact" hide-details />
         </template>
         <div class="d-flex justify-end flex-wrap ga-2 mt-5">
-          <v-btn v-if="step > 1" variant="text" :disabled="busy" @click="step--">{{ t('bio.back') }}</v-btn>
+          <v-btn v-if="step > firstStep" variant="text" :disabled="busy" @click="step--">{{ t('bio.back') }}</v-btn>
           <v-btn type="submit" color="primary" :loading="busy"
                  :disabled="(step === 1 && !tenant) || (step === 3 && (!photo || !accepted))">
             {{ t(step === 3 ? 'bio.submit' : 'bio.continue') }}

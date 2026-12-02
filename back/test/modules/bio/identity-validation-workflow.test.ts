@@ -130,6 +130,18 @@ describe('Bio validation workflow', () => {
         expect((await server.inject({url: attempts, headers: {'x-test-tenant': other}})).statusCode).toBe(404);
     });
 
+    it('resolves a direct link only for an organization with public validation enabled', async () => {
+        const url = publicPath + '/tenants/';
+        const response = await server.inject({url: url + tenant});
+        expect(response.statusCode).toBe(200);
+        expect(response.headers['cache-control']).toBe('no-store');
+        expect(response.json()).toEqual({_id: tenant, name: 'Activo'});
+        for (const id of [other, disabled, '000000000000000000000000']) {
+            expect((await server.inject({url: url + id})).statusCode).toBe(404);
+        }
+        expect((await server.inject({url: url + 'invalid'})).statusCode).toBe(400);
+    });
+
     it('returns 202 for a pending retry and requires an additional capability for public polling', async () => {
         vi.spyOn(RenaperProvider.prototype, 'validateFacial')
             .mockRejectedValue(new RenaperError('authenticate', 'TIMEOUT', 'falló la conexión', true));

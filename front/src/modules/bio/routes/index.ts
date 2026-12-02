@@ -1,3 +1,5 @@
+import {defineComponent, h} from 'vue'
+
 const bioRoutes = [
   {
     name: 'UserManual',
@@ -9,6 +11,20 @@ const bioRoutes = [
     name: 'PublicIdentityValidation',
     path: '/validar-identidad',
     component: () => import('../pages/PublicIdentityValidationPage.vue'),
+    meta: {auth: false},
+  },
+  {
+    name: 'PublicTenantIdentityValidation',
+    path: '/validar-identidad/:tenantId',
+    props: true,
+    component: async () => {
+      const {default: Page} = await import('../pages/PublicIdentityValidationPage.vue')
+      return defineComponent({
+        props: {tenantId: String},
+        // Each organization gets a fresh form, including its camera and polling state.
+        setup: props => () => h(Page, {tenantId: props.tenantId, key: props.tenantId}),
+      })
+    },
     meta: {auth: false},
   },
   {

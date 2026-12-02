@@ -71,6 +71,7 @@ async function publicRequest<T>(path: string, options: RequestInit = {}, token?:
 
 export const bioProvider = {
   tenants: (page: number) => publicRequest<BioTenant[]>(publicPath + '/tenants?page=' + page),
+  tenant: (id: string) => publicRequest<BioTenant>(publicPath + '/tenants/' + encodeURIComponent(id)),
   submit: (tenantId: string, input: BioInput, foto: string) => publicRequest<PublicValidation>(publicPath, {
     method: 'POST', body: JSON.stringify({tenantId, input: {...input, foto}, privacyAccepted: true}),
   }),

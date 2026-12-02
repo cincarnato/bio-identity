@@ -4,13 +4,14 @@ Usá la **web** cuando una persona deba completar sus datos y tomar una foto con
 
 ## Validar tu identidad desde la web
 
-Tené tu DNI a mano y usá un dispositivo con cámara. Abrí el enlace que te pasó la organización o ingresá a `/validar-identidad` en el sitio de la plataforma. La pantalla **Validación de identidad** es pública y está disponible sin iniciar sesión.
+Tené tu DNI a mano y usá un dispositivo con cámara. El enlace de tu organización abre directamente el formulario de **Validación de identidad**. Podés usarlo sin iniciar sesión.
 
-1. En **Elegí la organización**, seleccioná la que te pidió la validación y presioná **Continuar**. Si no aparece, revisá **Más organizaciones** cuando esté disponible o consultá si la organización habilitó la validación web.
-2. Ingresá el número de DNI, el número de trámite, el género según el DNI, la fecha de nacimiento, el nombre y el apellido. Escribí los números tal como figuran en el documento, con sus ceros iniciales y sin puntos ni espacios. Presioná **Continuar**.
-3. Presioná **Abrir cámara** y permití el acceso cuando el navegador lo solicite. Centrá el rostro, buscá buena luz y ubicá la cámara a la altura de los ojos. Presioná **Tomar foto**. Si querés corregirla, usá **Volver a tomar**.
-4. Abrí **Cómo se usan tus datos**. Si estás de acuerdo, marcá **Autorizo el uso de mis datos y mi foto para esta validación** y presioná **Confirmar y validar**.
-5. Usá **Copiar identificador** y compartilo con la organización que te solicitó la validación. Si el botón falla, seleccioná el identificador y copialo manualmente.
+Si entrás por `/validar-identidad`, seleccioná la organización que te pidió la validación y presioná **Continuar**. Si no aparece, revisá **Más organizaciones** cuando esté disponible o consultá si habilitó la validación web.
+
+1. Ingresá el número de DNI, el número de trámite, el género según el DNI, la fecha de nacimiento, el nombre y el apellido. Escribí los números tal como figuran en el documento, con sus ceros iniciales y sin puntos ni espacios. Presioná **Continuar**.
+2. Presioná **Abrir cámara** y permití el acceso cuando el navegador lo solicite. Centrá el rostro, buscá buena luz y ubicá la cámara a la altura de los ojos. Presioná **Tomar foto**. Si querés corregirla, usá **Volver a tomar**.
+3. Abrí **Cómo se usan tus datos**. Si estás de acuerdo, marcá **Autorizo el uso de mis datos y mi foto para esta validación** y presioná **Confirmar y validar**.
+4. Usá **Copiar identificador** y compartilo con la organización que te solicitó la validación. Si el botón falla, seleccioná el identificador y copialo manualmente.
 
 Si la solicitud queda pendiente o en procesamiento, mantené la pestaña abierta para ver las actualizaciones. Si la cerrás, la organización puede consultar el resultado con el identificador que guardaste. Si la operación falla, expira o finaliza con un resultado negativo, podés usar **Iniciar otra solicitud**.
 
@@ -117,6 +118,8 @@ Cada acceso se muestra según los permisos de tu cuenta. Con una organización a
 ### Habilitar una organización
 
 Si administrás la plataforma, abrí **Tenants**, editá la organización y buscá **Configuración de validación de identidad**. Activá **Servicio habilitado** para permitir solicitudes. Activá también **Validaciones web públicas** para que esa organización aparezca en la pantalla pública. Guardá los cambios.
+
+Para compartir el enlace, abrí `/validar-identidad`, elegí la organización y usá **Copiar enlace directo** junto al campo **Enlace directo de validación**.
 
 ## Resolver problemas frecuentes
 

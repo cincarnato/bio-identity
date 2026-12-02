@@ -9,13 +9,15 @@ import IdentityValidationPermissions from '../permissions/IdentityValidationPerm
 import {MongoIdSchema, ValidationStatusSchema} from '../schemas/IdentityValidationSchema.js';
 import {checkPublicToken, issuePublicToken} from '../storage/IdentityValidationPrivacy.js';
 import {documentNumberSchema, submissionSchema, terminal} from '../services/IdentityValidationService.js';
-import {listPublicTenants} from '../services/IdentityValidationTenantService.js';
+import {findPublicTenant, listPublicTenants} from '../services/IdentityValidationTenantService.js';
 
 import {installBioErrorHandler, json, parse} from './BioHttp.js';
 
 const validId = z.uuid();
 const transactionPath = z.object({transactionId: validId});
 const publicSubmission = z.strictObject({tenantId: MongoIdSchema, input: submissionSchema, privacyAccepted: z.literal(true)});
+const publicTenantPath = publicSubmission.pick({tenantId: true});
+const publicTenantResponse = z.object({_id: MongoIdSchema, name: z.string()});
 const publicTenantsQuery = z.object({page: z.coerce.number().int().min(1).max(1000).default(1)});
 const verification = z.strictObject({documentNumber: documentNumberSchema});
 const integrationPath = '/api/identity-validations';
@@ -117,9 +119,14 @@ export const BioIntegrationRoutes: FastifyPluginAsync = async fastify => {
         onRequest: publicHook,
         schema: {
             tags: tag, security: [], querystring: json(publicTenantsQuery),
-            response: {200: json(z.array(z.object({_id: MongoIdSchema, name: z.string()})))},
+            response: {200: json(z.array(publicTenantResponse))},
         },
     }, request => listPublicTenants(parse(publicTenantsQuery, request.query).page));
+
+    fastify.get(publicPath + '/tenants/:tenantId', {
+        onRequest: publicHook,
+        schema: {tags: tag, security: [], params: json(publicTenantPath), response: {200: json(publicTenantResponse)}},
+    }, request => findPublicTenant(parse(publicTenantPath, request.params).tenantId));
 
     fastify.post(publicPath, {
         bodyLimit, onRequest: publicHook, schema: {tags: tag, security: [], body: json(publicSubmission), response: publicResponses},

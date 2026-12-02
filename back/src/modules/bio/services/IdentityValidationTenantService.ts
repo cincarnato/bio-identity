@@ -13,6 +13,21 @@ export async function tenantValidationConfig(tenantId: string) {
     return readTenantValidationConfig(await TenantServiceFactory().findById(tenantId));
 }
 
+function isPublicTenant(tenant: ITenant) {
+    const config = readTenantValidationConfig(tenant);
+    return config.enabled && config.publicValidationEnabled;
+}
+
+function publicTenant(tenant: ITenant) {
+    return {_id: tenant._id.toString(), name: tenant.name};
+}
+
+export async function findPublicTenant(tenantId: string) {
+    const tenant = await TenantServiceFactory().findById(tenantId);
+    if (!tenant || !isPublicTenant(tenant)) throw new NotFoundError();
+    return publicTenant(tenant);
+}
+
 export async function listPublicTenants(page = 1) {
     const {items} = await TenantServiceFactory().paginate({
         page, limit: 100, orderBy: 'name', order: 'asc',
@@ -21,10 +36,7 @@ export async function listPublicTenants(page = 1) {
             {field: 'custom.identityValidation.publicValidationEnabled', operator: 'eq', value: true},
         ],
     });
-    return items.filter(tenant => {
-        const config = readTenantValidationConfig(tenant);
-        return config.enabled && config.publicValidationEnabled;
-    }).map(tenant => ({_id: tenant._id.toString(), name: tenant.name}));
+    return items.filter(isPublicTenant).map(publicTenant);
 }
 
 async function authorizedTenant(rbac: IRbac, id: string, permission: string) {
