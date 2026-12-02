@@ -14,10 +14,13 @@ const BioPageQuerySchema = z.strictObject({
 class BioReadController<T, C, U> extends AbstractFastifyController<T, C, U> {
     protected tenantFilter = true;
     protected tenantAssert = true;
+    protected crossTenantViewPermission?: string;
 
     protected assertReadPermission(request: CustomRequest) {
         super.assertReadPermission(request);
-        if (!request.rbac.tenantId) throw new ForbiddenError();
+        if (!request.rbac.tenantId && (!this.crossTenantViewPermission || !request.rbac.hasPermission(this.crossTenantViewPermission))) {
+            throw new ForbiddenError();
+        }
     }
 
     async paginate(request: CustomRequest, reply: FastifyReply) {

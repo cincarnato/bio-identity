@@ -69,6 +69,7 @@ describe('Bio domain and read-only routes', () => {
             const permissions = request.headers['x-test-restricted'] ? [] : [
                 IdentityValidationPermissions.View, ValidationAttemptPermissions.View,
             ];
+            if (request.headers['x-test-all-tenants']) permissions.push(IdentityValidationPermissions.ViewAllTenants);
             request.rbac = new Rbac({id: 'test-user', username: 'test', roleId, tenantId}, {
                 _id: roleId, name: 'Test', permissions, readonly: true,
             });
@@ -147,6 +148,22 @@ describe('Bio domain and read-only routes', () => {
             expect((await server.inject({url: path, headers: {...headers, 'x-test-restricted': '1'}})).statusCode).toBe(403);
             expect((await server.inject({url: path + '?orderBy=input.photoRef', headers})).statusCode).toBe(400);
         }
+    });
+
+    it('lists attempts across tenants only when authorized and no tenant is active', async () => {
+        const url = '/api/validation-attempts';
+        const headers = {'x-test-all-tenants': '1'};
+        const global = await server.inject({url, headers});
+        expect(global.statusCode, global.body).toBe(200);
+        expect(global.json()).toMatchObject({total: 2});
+        expect(global.json().items).toEqual(expect.arrayContaining([
+            expect.objectContaining({_id: attemptA._id}), expect.objectContaining({_id: attemptB._id}),
+        ]));
+
+        const scoped = await server.inject({url, headers: {...headers, 'x-test-tenant': tenantA}});
+        expect(scoped.statusCode, scoped.body).toBe(200);
+        expect(scoped.json()).toMatchObject({total: 1, items: [{_id: attemptA._id}]});
+        expect((await server.inject({url, headers: {...headers, 'x-test-restricted': '1'}})).statusCode).toBe(403);
     });
 
     it('registers no generic writes', async () => {

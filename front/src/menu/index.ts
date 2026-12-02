@@ -10,10 +10,25 @@ const menu: MenuItem[] = [
   },
   {
     icon: 'mdi-face-recognition',
-    text: 'bio.backofficeTitle',
-    link: {name: 'BioBackoffice'},
+    text: 'bio.menu',
     gallery: true,
-    permission: 'identityvalidation:view',
+    auth: true,
+    children: [
+      {
+        icon: 'mdi-card-account-details-outline',
+        text: 'bio.backofficeTitle',
+        link: {name: 'BioBackoffice'},
+        gallery: true,
+        permission: 'identityvalidation:view',
+      },
+      {
+        icon: 'mdi-history',
+        text: 'bio.attemptsTitle',
+        link: {name: 'BioValidationAttempts'},
+        gallery: true,
+        permission: 'validationattempt:view',
+      },
+    ],
   },
   {
     icon: 'mdi-card-account-details-outline',

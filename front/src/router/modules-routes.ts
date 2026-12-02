@@ -16,6 +16,12 @@ const modulesRoutes = [
     component: () => import('../modules/bio/pages/BioBackofficePage.vue'),
     meta: {auth: true, permission: 'identityvalidation:view'},
   },
+  {
+    name: 'BioValidationAttempts',
+    path: '/crud/validation-attempts',
+    component: () => import('../modules/bio/pages/BioValidationAttemptsPage.vue'),
+    meta: {auth: true, permission: 'validationattempt:view'},
+  },
 
 ]
 

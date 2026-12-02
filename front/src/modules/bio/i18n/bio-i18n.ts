@@ -2,6 +2,8 @@ export default {
   es: {
     bio: {
       publicTitle: 'Validación de identidad', backofficeTitle: 'Validaciones de identidad',
+      menu: 'Registros de identidad', attemptsTitle: 'Intentos de validación',
+      selectAttemptTenant: 'Seleccioná una organización para consultar sus intentos.',
       chooseTenant: 'Elegí la organización', tenant: 'Organización', noTenants: 'No hay organizaciones habilitadas',
       previousTenants: 'Organizaciones anteriores', moreTenants: 'Más organizaciones',
       pollExpired: 'La consulta de esta pantalla venció. La organización puede consultar con el identificador.',
@@ -35,6 +37,7 @@ export default {
         NOT_REQUIRED: 'No requerido', WAITING_RESULT: 'En espera del resultado', DELIVERED: 'Entregado',
         SUCCESS: 'Exitoso', RETRYABLE_ERROR: 'Error temporal', PERMANENT_ERROR: 'Error definitivo',
       },
+      stages: {AUTHENTICATE: 'Autenticación', VALIDATE_FACIAL: 'Validación facial'},
       fields: {
         transactionId: 'Transacción', tenantName: 'Organización', documentNumber: 'DNI', person: 'Nombre y apellido',
         source: 'Origen', status: 'Estado', valid: 'Identidad validada', score: 'Score', attemptCount: 'Intentos',

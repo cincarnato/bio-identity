@@ -50,6 +50,10 @@ export interface BioAttempt {
   errorCode?: string
   errorMessage?: string
 }
+interface BioAttemptRecord extends BioAttempt {
+  tenant: BioTenant
+  identityValidation: {_id: string; transactionId: string}
+}
 export interface BioSettings {
   enabled: boolean
   publicValidationEnabled: boolean
@@ -87,6 +91,9 @@ export const bioProvider = {
   attempts: async (id: string, page: number) => await http().get(backoffice + '/' + id + '/attempts', {
     params: {page: String(page), limit: '25'},
   }) as BioPage<BioAttempt>,
+  listAttempts: async (page: number, limit: number) => await http().get('/api/validation-attempts', {
+    params: {page: String(page), limit: String(limit)},
+  }) as BioPage<BioAttemptRecord>,
   settings: async (id: string) => await http().get('/api/tenants/' + id + '/identity-validation') as BioSettings,
   saveSettings: async (id: string, input: BioSettings) =>
     await http().put('/api/tenants/' + id + '/identity-validation', input) as BioSettings,
