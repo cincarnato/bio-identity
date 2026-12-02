@@ -76,7 +76,7 @@ const moreSections = computed(() => visibleSections.value.flatMap(({section, lin
       <h2 id="home-more-title" class="text-h5 font-weight-bold mb-4">{{ t('homePage.more') }}</h2>
       <div v-for="{section, links} in moreSections" :key="section.text" class="mb-4">
         <h3 v-if="section.children" class="text-subtitle-2 text-medium-emphasis mb-3">{{ itemText(section) }}</h3>
-        <v-row density="compact">
+        <v-row dense>
           <v-col v-for="{item, to} in links" :key="to.name" cols="12" sm="6" lg="3">
             <v-card :to="to" class="d-flex align-center ga-3 h-100 pa-3">
               <v-icon :icon="item.icon" size="19" class="text-medium-emphasis" aria-hidden="true" />

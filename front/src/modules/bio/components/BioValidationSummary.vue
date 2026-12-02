@@ -56,7 +56,7 @@ const cards = computed(() => {
         <v-btn variant="text" size="small" @click="retry++">{{ t('bio.summary.retry') }}</v-btn>
       </div>
     </v-alert>
-    <v-row v-else density="compact" :aria-busy="!metrics" aria-live="polite">
+    <v-row v-else :aria-busy="!metrics" aria-live="polite">
       <v-col v-for="{key, icon, color, value} in cards" :key="key" cols="6" lg="3">
         <v-card class="d-flex align-start align-sm-center flex-column flex-sm-row ga-2 ga-sm-3 h-100 pa-3 pa-sm-4">
           <v-avatar :color="color" variant="tonal" size="36" aria-hidden="true">
