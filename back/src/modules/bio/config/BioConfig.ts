@@ -8,7 +8,7 @@ const configSchema = z.object({
     BIO_ATTEMPT_TIMEOUT_MS: milliseconds.max(120_000).default(25_000),
     BIO_WEBHOOK_TIMEOUT_MS: milliseconds.max(60_000).default(10_000),
     BIO_PHOTO_MAX_BYTES: z.coerce.number().int().min(1024).max(5_000_000).default(2_000_000),
-    BIO_PHOTO_RETENTION_SECONDS: z.coerce.number().int().min(0).max(315_360_000).default(0),
+    BIO_PHOTO_RETENTION_SECONDS: z.coerce.number().int().min(0).max(315_360_000).default(86_400),
     BIO_INPUT_RETENTION_SECONDS: z.preprocess(value => value === '' ? undefined : value,
         z.coerce.number().int().min(0).max(315_360_000).optional()),
     BIO_PUBLIC_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(1200).default(30),

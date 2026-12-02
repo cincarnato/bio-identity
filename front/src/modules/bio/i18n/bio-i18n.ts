@@ -4,6 +4,7 @@ export default {
       publicTitle: 'Identity verification', backofficeTitle: 'Identity validations',
       manual: {title: 'User guide'},
       attemptsTitle: 'Validation attempts',
+      filePreviewUnavailable: 'The photo preview is unavailable.',
       summary: {
         title: 'Validation summary', period: 'Last 30 days', total: 'Total validations',
         completed: 'Completed', inProgress: 'In progress', unsuccessful: 'Failed or expired',
@@ -16,6 +17,7 @@ export default {
       publicTitle: 'Validación de identidad', backofficeTitle: 'Validaciones de identidad',
       manual: {title: 'Manual de uso', contents: 'En esta página', openWeb: 'Abrir validación web'},
       menu: 'Registros de identidad', attemptsTitle: 'Intentos de validación',
+      filePreviewUnavailable: 'La vista previa de la fotografía no está disponible.',
       summary: {
         title: 'Resumen de validaciones', period: 'Últimos 30 días', total: 'Validaciones totales',
         completed: 'Completadas', inProgress: 'En curso', unsuccessful: 'Fallidas o expiradas',

@@ -10,7 +10,8 @@ import {facialValidationInputSchema, RenaperError, RenaperProvider} from '../pro
 import type IdentityValidationMongoRepository from '../repository/mongo/IdentityValidationMongoRepository.js';
 import type {Scope} from '../repository/mongo/IdentityValidationMongoRepository.js';
 import {IdentityValidationCreateSchema, IdentityValidationSchema, IdentityValidationUpdateSchema, ValidationInputSchema} from '../schemas/IdentityValidationSchema.js';
-import {decodePhoto, decryptBio, documentKey, encryptBio, readPhoto, removePhoto, storePhoto} from '../storage/IdentityValidationPrivacy.js';
+import {decodePhoto, decryptBio, documentKey, encryptBio} from '../storage/IdentityValidationPrivacy.js';
+import {readPhoto, removePhoto, storePhoto} from '../storage/IdentityValidationPhoto.js';
 import {assertTenantValidation, tenantValidationConfig} from './IdentityValidationTenantService.js';
 import type {IIdentityValidationTenantConfig} from '../interfaces/IIdentityValidationTenantConfig.js';
 
@@ -63,7 +64,7 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         const scope = {tenant, transactionId};
         const protectedInput = encryptBio(Buffer.from(JSON.stringify(input)), 'input:' + transactionId).toString('base64');
         const indexedDocument = documentKey(tenant, input.documentNumber);
-        const photoRef = await storePhoto(photo, transactionId);
+        const photoRef = await storePhoto(photo, transactionId, tenant);
         const createdAt = this.clock();
 
         try {

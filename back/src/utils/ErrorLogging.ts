@@ -18,7 +18,7 @@ type ErrorFields = Error & {
 
 export function errorDetails(error: unknown, sensitive: readonly unknown[] = []) {
     const secrets = [...sensitive, ...Object.entries(process.env)
-        .filter(([key]) => /PASSWORD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|^MONGO_URI$|^BIO_DATA_KEY$|^BIO_PRIVATE_PHOTO_DIR$|^RENAPER_USERNAME$/i.test(key))
+        .filter(([key]) => /PASSWORD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|^MONGO_URI$|^BIO_DATA_KEY$|^BIO_PRIVATE_PHOTO_DIR$|^DRAX_FILE_DIR$|^RENAPER_USERNAME$/i.test(key))
         .map(([, value]) => value)]
         .filter((value): value is string => typeof value === 'string' && value.length > 0)
         .sort((a, b) => b.length - a.length);

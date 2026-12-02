@@ -5,7 +5,7 @@ import IdentityValidationMongoRepository from '../repository/mongo/IdentityValid
 import type {Job, Scope} from '../repository/mongo/IdentityValidationMongoRepository.js';
 import {IdentityValidationWebhookService} from '../services/IdentityValidationWebhookService.js';
 import {bioConfig} from '../config/BioConfig.js';
-import {removePhoto, sweepOrphanPhotos} from '../storage/IdentityValidationPrivacy.js';
+import {removePhoto, sweepOrphanPhotos} from '../storage/IdentityValidationPhoto.js';
 
 export const IdentityValidationWorkers: FastifyPluginAsync = async (fastify) => {
     if (process.env.BIO_WORKERS_ENABLED === 'false') return;

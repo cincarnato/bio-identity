@@ -9,7 +9,6 @@ import {
     UserSessionRoutes,
     UserLoginFailRoutes
 } from "@drax/identity-back"
-import {MediaRoutes} from "@drax/media-back"
 import ModuleMerger from "../merge/ModuleMerger.js";
 const {typeDefs, resolvers} = await ModuleMerger()
 import {GoogleFastifyRoutes} from "../modules/google/routes/GoogleRoutes.js"
@@ -19,6 +18,7 @@ import {AuditRoutes} from "@drax/audit-back";
 import {RecoveryFastifyRoutes} from "@drax/recovery-back";
 import {HealthRoutes} from "../modules/base/routes/HealthRoutes.js"
 import {BioTenantRoutes} from "../modules/bio/routes/BioTenantRoutes.js";
+import {BioMediaRoutes} from "../modules/bio/routes/BioMediaRoutes.js";
 
 
 function YogaFastifyServerFactory(rootDir:string) {
@@ -30,7 +30,7 @@ function YogaFastifyServerFactory(rootDir:string) {
 
     server.fastifyRegister(HealthRoutes)
 
-    server.fastifyRegister(MediaRoutes)
+    server.fastifyRegister(BioMediaRoutes)
     server.fastifyRegister(SettingRoutes)
     server.fastifyRegister(UserRoutes)
     server.fastifyRegister(RoleRoutes)

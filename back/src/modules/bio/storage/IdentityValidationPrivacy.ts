@@ -1,7 +1,6 @@
 import {createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
-import {mkdir, opendir, readFile, realpath, stat, unlink} from 'node:fs/promises';
+import {opendir, readFile, stat, unlink} from 'node:fs/promises';
 import {isAbsolute, join, resolve, sep} from 'node:path';
-import {Readable} from 'node:stream';
 import {BadRequestError, StoreManager} from '@drax/common-back';
 import {reportError} from '../../../utils/ErrorLogging.js';
 import {bioConfig} from '../config/BioConfig.js';
@@ -99,22 +98,6 @@ function photoFile(ref: string) {
     return join(privatePhotoDirectory(), ref);
 }
 
-export async function storePhoto(data: Buffer, transactionId: string) {
-    const dir = privatePhotoDirectory();
-    await mkdir(dir, {recursive: true, mode: 0o700});
-    if (await realpath(dir) !== dir || ((await stat(dir)).mode & 0o077) !== 0) {
-        throw new BioPrivacyError('BIO_PRIVATE_PHOTO_DIR must be canonical and accessible only to the application user');
-    }
-    const encrypted = encryptBio(data, 'photo:' + transactionId);
-    const saved = await StoreManager.saveFile({
-        filename: transactionId + '.bio',
-        mimetype: 'application/octet-stream',
-        encoding: 'binary',
-        fileStream: Readable.from([encrypted]),
-    }, dir, {maxSize: encrypted.length + 1});
-    return saved.filename;
-}
-
 export async function readPhoto(ref: string, transactionId: string) {
     return decryptBio(await readFile(photoFile(ref)), 'photo:' + transactionId);
 }
@@ -127,6 +110,7 @@ export async function removePhoto(ref: string) {
 }
 
 export async function sweepOrphanPhotos(isReferenced: (transactionId: string, reference: string) => Promise<boolean>) {
+    if (!process.env.BIO_PRIVATE_PHOTO_DIR) return;
     const root = privatePhotoDirectory();
     const directory = await opendir(root).catch(error => {
         if (!StoreManager.isFileNotFoundError(error)) throw error;

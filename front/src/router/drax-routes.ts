@@ -6,9 +6,14 @@ import {MediaRoutes} from "@drax/media-vue";
 import {AiRoutes} from "@drax/ai-vue";
 import {RecoveryRoutes} from "@drax/recovery-vue";
 import LoginPage from '@/modules/base/pages/user/LoginPage.vue'
+import BioFileCrudPage from '@/modules/bio/pages/BioFileCrudPage.vue'
 
 const identityRoutes = IdentityRoutes.map(route => route.name === 'IdentityLogin'
   ? {...route, component: LoginPage, props: {identityEntry: true}}
+  : route)
+
+const mediaRoutes = MediaRoutes.map(route => route.name === 'FileCrudPage'
+  ? {...route, component: BioFileCrudPage}
   : route)
 
 const draxRoutes = [
@@ -16,7 +21,7 @@ const draxRoutes = [
   ...SettingRoutes,
   ...DashboardCrudRoute,
   ...AuditRoutes,
-  ...MediaRoutes,
+  ...mediaRoutes,
   ...AiRoutes,
   ...RecoveryRoutes
 ]

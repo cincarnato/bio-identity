@@ -9,7 +9,7 @@ import {
     UserSessionRoutes,
     UserLoginFailRoutes
 } from "@drax/identity-back"
-import {MediaRoutes, FileRoutes} from "@drax/media-back"
+import {FileRoutes} from "@drax/media-back"
 import {SettingRoutes} from "@drax/settings-back"
 import {DashboardRoutes} from "@drax/dashboard-back";
 import {AuditRoutes} from "@drax/audit-back";
@@ -26,6 +26,7 @@ import {ValidationAttemptFastifyRoutes} from "../modules/bio/routes/ValidationAt
 import {BioIntegrationRoutes} from "../modules/bio/routes/BioIntegrationRoutes.js";
 import {BioBackofficeRoutes} from "../modules/bio/routes/BioBackofficeRoutes.js";
 import {BioTenantRoutes} from "../modules/bio/routes/BioTenantRoutes.js";
+import {BioMediaRoutes} from "../modules/bio/routes/BioMediaRoutes.js";
 import {IdentityValidationWorkers} from "../modules/bio/workers/IdentityValidationWorkers.js";
 
 function FastifyServerFactory(rootDir:string) {
@@ -47,7 +48,7 @@ function FastifyServerFactory(rootDir:string) {
 
     //DRAX MODULES ROUTES
     server.fastifyRegister(AuditRoutes)
-    server.fastifyRegister(MediaRoutes)
+    server.fastifyRegister(BioMediaRoutes)
     server.fastifyRegister(FileRoutes)
     server.fastifyRegister(SettingRoutes)
     server.fastifyRegister(DashboardRoutes)

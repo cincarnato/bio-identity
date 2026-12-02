@@ -1,9 +1,10 @@
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, utimes, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import Fastify from 'fastify';
 import {Rbac, TenantModel, TenantPermissions} from '@drax/identity-back';
-import {LoadCommonConfigFromEnv} from '@drax/common-back';
+import {CommonConfig, DraxConfig, LoadCommonConfigFromEnv} from '@drax/common-back';
+import {FilePermissions, FileRoutes, FileServiceFactory} from '@drax/media-back';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {installHttpErrorLogging, withErrorCause} from '../../../src/utils/ErrorLogging.js';
 import {IdentityValidationModel} from '../../../src/modules/bio/models/IdentityValidationModel.js';
@@ -14,10 +15,12 @@ import {IdentityValidationService} from '../../../src/modules/bio/services/Ident
 import {IdentityValidationWebhookService, signWebhook} from '../../../src/modules/bio/services/IdentityValidationWebhookService.js';
 import ValidationAttemptServiceFactory from '../../../src/modules/bio/factory/services/ValidationAttemptServiceFactory.js';
 import {BioIntegrationRoutes} from '../../../src/modules/bio/routes/BioIntegrationRoutes.js';
+import {BioMediaRoutes} from '../../../src/modules/bio/routes/BioMediaRoutes.js';
 import {BioBackofficeRoutes} from '../../../src/modules/bio/routes/BioBackofficeRoutes.js';
 import {BioTenantRoutes} from '../../../src/modules/bio/routes/BioTenantRoutes.js';
 import IdentityValidationPermissions from '../../../src/modules/bio/permissions/IdentityValidationPermissions.js';
 import ValidationAttemptPermissions from '../../../src/modules/bio/permissions/ValidationAttemptPermissions.js';
+import {removePhoto, storePhoto, sweepOrphanPhotos} from '../../../src/modules/bio/storage/IdentityValidationPhoto.js';
 import {publicIPv4, webhookUrl} from '../../../src/modules/bio/webhook/WebhookUrl.js';
 import MongoInMemory from '../../setup/MongoInMemory.js';
 
@@ -53,7 +56,9 @@ describe('Bio validation workflow', () => {
         photoDir = await mkdtemp(join(tmpdir(), 'bio-photos-'));
         vi.stubEnv('DRAX_DB_ENGINE', 'mongo');
         vi.stubEnv('BIO_DATA_KEY', 'f1'.repeat(32));
-        vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', photoDir);
+        vi.stubEnv('DRAX_FILE_DIR', photoDir);
+        vi.stubEnv('DRAX_MAX_UPLOAD_SIZE', '5000000');
+        vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', undefined);
         vi.stubEnv('RENAPER_USERNAME', 'mock');
         vi.stubEnv('RENAPER_PASSWORD', 'mock-secret');
         vi.stubEnv('RENAPER_AUTH_URL', 'https://renaper.example.test/token');
@@ -76,7 +81,8 @@ describe('Bio validation workflow', () => {
             'custom.identityValidation.webhookRetryIntervalSeconds': 1,
             'custom.identityValidation.webhookRetryTimeoutSeconds': 30,
         }});
-        permissions = [...Object.values(IdentityValidationPermissions), ValidationAttemptPermissions.View, ...Object.values(TenantPermissions)];
+        permissions = [...Object.values(IdentityValidationPermissions), ValidationAttemptPermissions.View,
+            ...Object.values(TenantPermissions), ...Object.values(FilePermissions)];
         server.setValidatorCompiler(() => () => true);
         server.addHook('onRequest', async request => {
             const tenantId = request.headers['x-test-tenant']?.toString();
@@ -84,6 +90,8 @@ describe('Bio validation workflow', () => {
             request.rbac = tenantId ? new Rbac({id: 'u', username: 'mock', roleId: role._id, tenantId}, role) : new Rbac(null, null);
         });
         await server.register(BioIntegrationRoutes);
+        await server.register(BioMediaRoutes);
+        await server.register(FileRoutes);
         await server.register(BioBackofficeRoutes);
         await server.register(BioTenantRoutes);
         await server.ready();
@@ -117,7 +125,7 @@ describe('Bio validation workflow', () => {
         expect(stored.tenant.toString()).toBe(tenant);
         expect(stored.input).toBeUndefined();
         expect(stored.protectedInput).not.toContain(input.documentNumber);
-        expect(await readFile(join(photoDir, stored.photoRef))).not.toEqual(Buffer.from(photo, 'base64'));
+        expect(await readFile(stored.photoRef)).not.toEqual(Buffer.from(photo, 'base64'));
         const search = await server.inject({
             method: 'POST', url: '/api/bio/backoffice/validations/search', headers, payload: {documentNumber: input.documentNumber},
         });
@@ -129,6 +137,59 @@ describe('Bio validation workflow', () => {
         const attempts = '/api/bio/backoffice/validations/' + stored._id + '/attempts';
         expect((await server.inject({url: attempts, headers})).json().items[0].status).toBe('SUCCESS');
         expect((await server.inject({url: attempts, headers: {'x-test-tenant': other}})).statusCode).toBe(404);
+    });
+
+    it('lists and previews the photos from both entry points through File', async () => {
+        vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue({valid: true});
+        const headers = {'x-test-tenant': tenant};
+        for (const [url, payload] of [
+            [path, input],
+            [publicPath, {tenantId: tenant, input, privacyAccepted: true}],
+        ] as const) {
+            const submission = await server.inject({method: 'POST', url, headers, payload});
+            expect(submission.statusCode, submission.body).toBe(200);
+            const {transactionId} = submission.json();
+            const stored = await IdentityValidationModel.findOne({transactionId}).lean().orFail();
+            const page = await server.inject({url: '/api/file?search=' + transactionId, headers});
+            expect(page.statusCode, page.body).toBe(200);
+            const [file] = page.json().items;
+            expect(file).toMatchObject({
+                relativePath: stored.photoRef, mimetype: 'image/jpeg', extension: 'jpg',
+                size: Buffer.from(photo, 'base64').length + 28, isPublic: false, tenant: {_id: tenant},
+                url: expect.stringContaining('/api/file/identity-validation-photos/'),
+            });
+            const otherPage = await server.inject({url: '/api/file?search=' + transactionId, headers: {'x-test-tenant': other}});
+            expect(otherPage.json().items).toEqual([]);
+            const download = new URL(file.url, 'http://localhost').pathname;
+            expect((await server.inject(download)).statusCode).toBe(401);
+            expect((await server.inject({url: download, headers: {'x-test-tenant': other}})).statusCode).toBe(404);
+            const preview = await server.inject({url: download, headers});
+            expect(preview.statusCode, preview.body).toBe(200);
+            expect(preview.headers['cache-control']).toBe('private, no-store');
+            expect(preview.rawPayload).toEqual(Buffer.from(photo, 'base64'));
+
+            await removePhoto(stored.photoRef);
+            expect(await FileServiceFactory.instance.findOneBy('relativePath', stored.photoRef)).toBeNull();
+            await expect(readFile(stored.photoRef)).rejects.toMatchObject({code: 'ENOENT'});
+        }
+    });
+
+    it('removes the File record and bytes when saving the validation fails', async () => {
+        const insert = vi.spyOn(repository, 'insertProtected').mockRejectedValueOnce(new Error('database paused'));
+        await expect(scoped().service().submit(tenant, 'API', input)).rejects.toThrow('database paused');
+        const {photoRef} = insert.mock.calls[0][0];
+        expect(await FileServiceFactory.instance.findOneBy('relativePath', photoRef)).toBeNull();
+        await expect(readFile(photoRef)).rejects.toMatchObject({code: 'ENOENT'});
+    });
+
+    it('cleans up an older Media photo when no validation references it', async () => {
+        const transactionId = 'c070d514-fe12-4ccc-b1f2-dba36208b5bd';
+        const ref = await storePhoto(Buffer.from(photo, 'base64'), transactionId, tenant);
+        const past = new Date(Date.now() - 2 * 86_400_000);
+        await utimes(ref, past, past);
+        await sweepOrphanPhotos((id, ref) => repository.hasPhotoReference(id, ref));
+        expect(await FileServiceFactory.instance.findOneBy('relativePath', ref)).toBeNull();
+        await expect(readFile(ref)).rejects.toMatchObject({code: 'ENOENT'});
     });
 
     it('resolves a direct link only for an organization with public validation enabled', async () => {
@@ -188,10 +249,8 @@ describe('Bio validation workflow', () => {
             const withoutKey = await loggingServer.inject(request);
 
             vi.stubEnv('BIO_DATA_KEY', key);
-            vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', undefined);
-            const withoutDir = await loggingServer.inject(request);
-
-            vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', occupiedPath);
+            vi.stubEnv('DRAX_FILE_DIR', occupiedPath);
+            DraxConfig.set(CommonConfig.FileDir, occupiedPath);
             const storageFailure = await loggingServer.inject(request);
 
             vi.spyOn(IdentityValidationService.prototype, 'submit').mockRejectedValueOnce(withErrorCause(
@@ -201,7 +260,7 @@ describe('Bio validation workflow', () => {
             const invalidRequest = await loggingServer.inject({...request, payload: {...request.payload, privacyAccepted: false}});
             const rateLimited = await loggingServer.inject('/error-response');
 
-            for (const response of [withoutKey, withoutDir, storageFailure, unexpectedFailure]) {
+            for (const response of [withoutKey, storageFailure, unexpectedFailure]) {
                 expect(response.statusCode).toBe(500);
                 expect(response.json()).toEqual({error: 'No se pudo completar la solicitud'});
             }
@@ -212,8 +271,7 @@ describe('Bio validation workflow', () => {
                     reqId: expect.any(String), method: 'POST', route: publicPath,
                     error: {type: 'BioPrivacyError', message: 'BIO_DATA_KEY must be 32 bytes encoded as hex', stack: expect.any(String)},
                 },
-                {route: publicPath, error: {message: 'BIO_PRIVATE_PHOTO_DIR must be absolute'}},
-                {route: publicPath, error: {code: 'EEXIST'}},
+                {route: publicPath, error: {code: 'ENOTDIR'}},
                 {route: publicPath, error: {message: 'Database write failed', cause: {message: 'Connection closed while saving [REDACTED]'}}},
                 {route: publicPath, error: {statusCode: 400, cause: {issues: [{path: ['privacyAccepted']}]}}},
                 {route: '/error-response', statusCode: 429, error: {message: 'Demasiadas solicitudes'}},
@@ -223,7 +281,8 @@ describe('Bio validation workflow', () => {
             expect(provider).not.toHaveBeenCalled();
         } finally {
             vi.stubEnv('BIO_DATA_KEY', key);
-            vi.stubEnv('BIO_PRIVATE_PHOTO_DIR', photoDir);
+            vi.stubEnv('DRAX_FILE_DIR', photoDir);
+            DraxConfig.set(CommonConfig.FileDir, photoDir);
             await loggingServer.close();
         }
     });

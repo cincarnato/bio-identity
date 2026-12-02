@@ -126,17 +126,19 @@ Las instancias Fastify ejecutan los workers de validación, expiración, auditor
 | Variable | Uso | Valor predeterminado |
 | --- | --- | --- |
 | `BIO_DATA_KEY` | Clave hexadecimal de 32 bytes, compartida entre instancias | requerida |
-| `BIO_PRIVATE_PHOTO_DIR` | Directorio absoluto privado, con permisos 0700 | requerido |
+| `DRAX_FILE_DIR` | Directorio de Drax Media en un volumen compartido entre réplicas | `files` |
 | `BIO_HTTP_BUDGET_MS` | Espera del intento inmediato, después de persistir | 2500 |
 | `BIO_WORKER_INTERVAL_MS` | Intervalo de scans | 2000 |
 | `BIO_WORKER_CONCURRENCY` | Concurrencia por worker e instancia | 4 |
 | `BIO_ATTEMPT_TIMEOUT_MS` | Plazo máximo total de una ejecución RENAPER | 25 000 |
 | `BIO_WEBHOOK_TIMEOUT_MS` | Timeout de entrega | 10 000 |
 | `BIO_PHOTO_MAX_BYTES` | Tamaño máximo del JPEG decodificado | 2 000 000 |
-| `BIO_PHOTO_RETENTION_SECONDS` | Tiempo de conservación después de finalizar | 0 |
+| `BIO_PHOTO_RETENTION_SECONDS` | Tiempo de conservación después de finalizar | 86 400 |
 | `BIO_INPUT_RETENTION_SECONDS` | Tiempo de conservación de datos personales después de finalizar | requiere decisión |
 | `BIO_PUBLIC_RATE_PER_MINUTE` | Peticiones públicas por IP e instancia | 30 |
 
-Los datos personales nuevos y el JPEG se cifran con AES-256-GCM. El JPEG se guarda en un volumen privado compartido entre réplicas. MongoDB guarda la referencia, el cifrado de los datos personales y una clave de búsqueda por documento derivada del tenant. La limpieza elimina referencias y archivos sin borrar transacciones o intentos. El plazo de conservación de datos debe permitir que la organización haga la verificación de DNI a tiempo. Los archivos huérfanos de más de 24 horas se comprueban contra MongoDB y se eliminan. Conservá la clave con respaldo protegido y definí el procedimiento de rotación antes de habilitar el servicio. El volumen de MongoDB debe tener cifrado en reposo para los resultados y los datos históricos.
+Los datos personales nuevos y el JPEG se cifran con AES-256-GCM. Drax Media guarda las fotos en `identity-validation-photos` dentro de `DRAX_FILE_DIR` y las registra en File con su organización, nombre, extensión, tamaño almacenado y URL. Configurá `DRAX_MAX_UPLOAD_SIZE` para que admita `BIO_PHOTO_MAX_BYTES` más los 28 bytes del cifrado. La vista previa requiere `file:view`, `file:viewAll` e `identityvalidation:viewSensitive`. Una sesión sin tenant activo requiere además `identityvalidation:viewAllTenants`. Las fotos siguen disponibles en File mientras dure su retención.
+
+MongoDB guarda la referencia, el cifrado de los datos personales y una clave de búsqueda por documento derivada del tenant. La limpieza elimina el archivo, su entrada en File y la referencia sin borrar transacciones o intentos. El plazo de conservación de datos debe permitir que la organización haga la verificación de DNI a tiempo. Los archivos huérfanos de más de 24 horas se comprueban contra MongoDB y se eliminan. Si quedan fotos del almacenamiento anterior, conservá `BIO_PRIVATE_PHOTO_DIR` hasta que se procesen y cumplan su plazo de retención. Conservá la clave con respaldo protegido y definí el procedimiento de rotación antes de habilitar el servicio. El volumen de MongoDB debe tener cifrado en reposo para los resultados y los datos históricos.
 
 Antes de procesar datos reales, aprobá la política de tratamiento y retención y revisá si hay entradas históricas que migrar o eliminar. Confirmá con RENAPER los límites de imagen, los códigos funcionales y las opciones de idempotencia de tu convenio. Las pruebas automatizadas usan un proveedor simulado. La captura usa una fotografía y no ofrece prueba de vida. [Modalidades del servicio RENAPER](https://www.argentina.gob.ar/sid/modalidades-y-productos)
