@@ -102,7 +102,12 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); polling?.abort() })
 
 <template>
   <v-container class="py-8 py-md-12" style="max-width: 690px">
-    <h1 class="text-h4 font-weight-bold mb-6">{{ t('bio.publicTitle') }}</h1>
+    <div class="d-flex align-start align-sm-center justify-space-between flex-wrap ga-2 mb-6">
+      <h1 class="text-h4 font-weight-bold">{{ t('bio.publicTitle') }}</h1>
+      <v-btn :to="{name: 'UserManual'}" variant="text" prepend-icon="mdi-book-open-page-variant-outline">
+        {{ t('bio.manual.title') }}
+      </v-btn>
+    </div>
     <v-card rounded="lg" class="pa-5 pa-md-8">
       <v-alert v-if="error" type="warning" variant="tonal" class="mb-5" aria-live="polite">{{ error }}</v-alert>
       <template v-if="result">

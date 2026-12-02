@@ -137,6 +137,13 @@ const menu: MenuItem[] = [
     auth: false,
     children: [
       {
+        icon: 'mdi-book-open-page-variant-outline',
+        text: 'bio.manual.title',
+        link: {name: 'UserManual'},
+        gallery: true,
+        auth: false,
+      },
+      {
         icon: 'mdi-information-outline',
         text:'POLITICA PRIVACIDAD',
         link: { name: "PoliticaPrivacidad" },

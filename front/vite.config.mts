@@ -7,13 +7,20 @@ import Vue from '@vitejs/plugin-vue'
 import Vuetify, { transformAssetUrls } from 'vite-plugin-vuetify'
 
 // Utilities
-import { defineConfig } from 'vite'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import { fileURLToPath, URL } from 'node:url'
 
 // https://vitejs.dev/config/
 export default defineConfig({
   server: {
     port: 3080,
+    fs: {
+      allow: [
+        searchForWorkspaceRoot(fileURLToPath(new URL('.', import.meta.url))),
+        fileURLToPath(new URL('../docs/manual-de-usuario.md', import.meta.url)),
+        fileURLToPath(new URL('../docs/identity-validation.md', import.meta.url)),
+      ],
+    },
     proxy: {
       '/api': 'http://localhost:8080',
       '/graphql': 'http://localhost:8080',

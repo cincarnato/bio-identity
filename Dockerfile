@@ -24,6 +24,7 @@ RUN npm install
 #CP APPs BACKEND & FRONTEND
 COPY ./back /workspace/back
 COPY ./front /workspace/front
+COPY ./docs/manual-de-usuario.md ./docs/identity-validation.md /workspace/docs/
 
 #BACKEND BUILD
 WORKDIR /workspace/back

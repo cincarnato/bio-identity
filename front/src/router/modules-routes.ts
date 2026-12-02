@@ -5,6 +5,12 @@ const modulesRoutes = [
   ...baseRoutes,
   ...googleRoutes,
   {
+    name: 'UserManual',
+    path: '/manual-de-usuario',
+    component: () => import('../modules/bio/pages/UserManualPage.vue'),
+    meta: {auth: false},
+  },
+  {
     name: 'PublicIdentityValidation',
     path: '/validar-identidad',
     component: () => import('../modules/bio/pages/PublicIdentityValidationPage.vue'),

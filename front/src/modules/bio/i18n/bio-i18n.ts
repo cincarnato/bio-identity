@@ -2,6 +2,7 @@ export default {
   es: {
     bio: {
       publicTitle: 'Validación de identidad', backofficeTitle: 'Validaciones de identidad',
+      manual: {title: 'Manual de usuario', contents: 'En esta página', openWeb: 'Abrir validación web'},
       menu: 'Registros de identidad', attemptsTitle: 'Intentos de validación',
       selectAttemptTenant: 'Seleccioná una organización para consultar sus intentos.',
       chooseTenant: 'Elegí la organización', tenant: 'Organización', noTenants: 'No hay organizaciones habilitadas',
