@@ -45,18 +45,36 @@ export function webhookSecret(tenant: string, ref?: string | null) {
     if (ref && (ref === prefix || ref.startsWith(prefix + '_'))) return process.env[ref];
 }
 
-export async function updateTenantValidationConfig(rbac: IRbac, id: string, data: unknown) {
-    const tenant = await authorizedTenant(rbac, id, TenantPermissions.Update);
-    const parsed = IdentityValidationTenantConfigSchema.safeParse(data);
+export function validateTenantValidationConfig(data: unknown, tenantId?: string) {
+    const optionalText = (value: unknown) => typeof value === 'string' ? value.trim() || null : value;
+    const config = data && typeof data === 'object' && !Array.isArray(data)
+        ? {...data, webhookUrl: optionalText(data['webhookUrl']), webhookSecretRef: optionalText(data['webhookSecretRef'])}
+        : data;
+    const parsed = IdentityValidationTenantConfigSchema.safeParse(config);
     if (!parsed.success) throw new BadRequestError('Configuración de validación inválida');
+    if (!tenantId && (parsed.data.webhookUrl || parsed.data.webhookSecretRef)) {
+        throw new BadRequestError('Guardá el tenant antes de configurar el webhook');
+    }
     if (parsed.data.webhookUrl) {
         try { webhookUrl(parsed.data.webhookUrl); }
         catch { throw new BadRequestError('El webhook requiere una URL HTTPS pública'); }
-        const secret = webhookSecret(id, parsed.data.webhookSecretRef);
+        const secret = webhookSecret(tenantId, parsed.data.webhookSecretRef);
         if (!secret || Buffer.byteLength(secret) < 32) throw new BadRequestError('Referencia de firma inválida para el tenant');
     }
-    await TenantServiceFactory().updatePartial(tenant._id.toString(), {'custom.identityValidation': parsed.data} as never);
     return parsed.data;
+}
+
+export async function prepareTenantValidationUpdate(rbac: IRbac, id: string, data: unknown) {
+    const tenant = await authorizedTenant(rbac, id, TenantPermissions.Update);
+    const config = validateTenantValidationConfig(data, id);
+    const update = tenant.custom === null ? {custom: {identityValidation: config}} : {'custom.identityValidation': config};
+    return {config, update};
+}
+
+export async function updateTenantValidationConfig(rbac: IRbac, id: string, data: unknown) {
+    const {config, update} = await prepareTenantValidationUpdate(rbac, id, data);
+    await TenantServiceFactory().updatePartial(id, update);
+    return config;
 }
 
 export async function assertTenantValidation(tenantId: string, source: 'API' | 'WEB') {

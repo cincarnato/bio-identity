@@ -14,6 +14,7 @@ import {IdentityValidationWebhookService, signWebhook} from '../../../src/module
 import ValidationAttemptServiceFactory from '../../../src/modules/bio/factory/services/ValidationAttemptServiceFactory.js';
 import {BioIntegrationRoutes} from '../../../src/modules/bio/routes/BioIntegrationRoutes.js';
 import {BioBackofficeRoutes} from '../../../src/modules/bio/routes/BioBackofficeRoutes.js';
+import {BioTenantRoutes} from '../../../src/modules/bio/routes/BioTenantRoutes.js';
 import IdentityValidationPermissions from '../../../src/modules/bio/permissions/IdentityValidationPermissions.js';
 import ValidationAttemptPermissions from '../../../src/modules/bio/permissions/ValidationAttemptPermissions.js';
 import {publicIPv4, webhookUrl} from '../../../src/modules/bio/webhook/WebhookUrl.js';
@@ -83,6 +84,7 @@ describe('Bio validation workflow', () => {
         });
         await server.register(BioIntegrationRoutes);
         await server.register(BioBackofficeRoutes);
+        await server.register(BioTenantRoutes);
         await server.ready();
     });
 
@@ -299,6 +301,55 @@ describe('Bio validation workflow', () => {
         const stored = await TenantModel.findById(tenant).lean().orFail();
         expect(stored.custom).toMatchObject({preserve: true, identityValidation: {retryIntervalSeconds: 4}});
         expect((await server.inject({url, headers: {'x-test-tenant': other}})).statusCode).toBe(404);
+    });
+
+    it('creates and lists the nested configuration through the Drax tenant CRUD', async () => {
+        const headers = {'x-test-tenant': tenant};
+        const name = 'Nuevo tenant con Bio';
+        const response = await server.inject({method: 'POST', url: '/api/tenants', headers, payload: {
+            name, custom: {otherModule: true, identityValidation: {enabled: true, retryIntervalSeconds: 600}},
+        }});
+        expect(response.statusCode, response.body).toBe(200);
+        const expected = {name, custom: {otherModule: true, identityValidation: {
+            enabled: true, publicValidationEnabled: false, retryIntervalSeconds: 600, retryTimeoutSeconds: 86400,
+        }}};
+        expect(response.json()).toMatchObject(expected);
+        const list = await server.inject({url: '/api/tenants', headers});
+        expect(list.statusCode, list.body).toBe(200);
+        expect(list.json().items.find(item => item._id === response.json()._id)).toMatchObject(expected);
+        const invalid = await server.inject({method: 'POST', url: '/api/tenants', headers, payload: {
+            name: 'Tenant con webhook sin ID', custom: {identityValidation: {webhookUrl: 'https://receiver.company.org/bio'}},
+        }});
+        expect(invalid.statusCode).toBe(400);
+    });
+
+    it('saves tenant configuration together with its name and retains other custom settings', async () => {
+        const url = '/api/tenants/' + tenant;
+        const headers = {'x-test-tenant': tenant};
+        const name = 'Activo actualizado';
+        const config = {enabled: true, publicValidationEnabled: true, retryIntervalSeconds: 120,
+            webhookUrl: 'https://receiver.company.org/bio', webhookSecretRef: signingRef};
+
+        const update = await server.inject({method: 'PUT', url, headers, payload: {
+            name, custom: {preserve: false, identityValidation: config},
+        }});
+        expect(update.statusCode, update.body).toBe(200);
+        expect(update.json()).toMatchObject({name, custom: {preserve: true, identityValidation: config}});
+        const attempt = (newConfig: object, headers: Record<string, string>) => server.inject({
+            method: 'PUT', url, headers, payload: {name, custom: {identityValidation: newConfig}},
+        });
+        expect((await attempt({...config, webhookUrl: 'https://localhost'}, headers)).statusCode).toBe(400);
+        expect((await attempt({...config, webhookSecretRef: 'BIO_WEBHOOK_SECRET_UNRELATED'}, headers)).statusCode).toBe(400);
+        expect((await attempt({...config, retryIntervalSeconds: 0}, headers)).statusCode).toBe(400);
+        expect((await attempt(config, {'x-test-tenant': other})).statusCode).toBe(404);
+
+        const updateOther = await server.inject({method: 'PUT', url, headers, payload: {name, custom: {newSetting: true}}});
+        expect(updateOther.statusCode, updateOther.body).toBe(200);
+        expect(updateOther.json()).toMatchObject({custom: {preserve: true, newSetting: true, identityValidation: config}});
+
+        const clear = await attempt({...config, webhookUrl: '', webhookSecretRef: ' '}, headers);
+        expect(clear.statusCode, clear.body).toBe(200);
+        expect(clear.json()).toMatchObject({custom: {identityValidation: {webhookUrl: null, webhookSecretRef: null}}});
     });
     it('limits public traffic per client and supplies a retry delay', async () => {
         let code = 0;

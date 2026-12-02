@@ -5,7 +5,6 @@ import {
     apiKeyMiddleware,
     UserRoutes,
     RoleRoutes,
-    TenantRoutes,
     UserApiKeyRoutes,
     UserSessionRoutes,
     UserLoginFailRoutes
@@ -26,6 +25,7 @@ import {ValidationAttemptFastifyRoutes} from "../modules/bio/routes/ValidationAt
 
 import {BioIntegrationRoutes} from "../modules/bio/routes/BioIntegrationRoutes.js";
 import {BioBackofficeRoutes} from "../modules/bio/routes/BioBackofficeRoutes.js";
+import {BioTenantRoutes} from "../modules/bio/routes/BioTenantRoutes.js";
 import {IdentityValidationWorkers} from "../modules/bio/workers/IdentityValidationWorkers.js";
 
 function FastifyServerFactory(rootDir:string) {
@@ -40,7 +40,7 @@ function FastifyServerFactory(rootDir:string) {
     //IDENTITY ROUTES
     server.fastifyRegister(UserRoutes)
     server.fastifyRegister(RoleRoutes)
-    server.fastifyRegister(TenantRoutes)
+    server.fastifyRegister(BioTenantRoutes)
     server.fastifyRegister(UserApiKeyRoutes)
     server.fastifyRegister(UserSessionRoutes)
     server.fastifyRegister(UserLoginFailRoutes)

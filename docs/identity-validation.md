@@ -4,7 +4,7 @@ La API de integración y la página `/validar-identidad` usan el mismo servicio.
 
 ## Configuración por organización
 
-En la administración Drax de tenants, abrí **Configuración de validación de identidad**. La sección guarda estos valores en `Tenant.custom.identityValidation`. El backend exige `tenant:view` para consultar y `tenant:update` para guardar. La administración sin tenant activo exige además `tenant:manage`. Con un tenant activo, el acceso queda limitado a la organización seleccionada.
+En **Tenants**, dentro de la administración, abrí el formulario de alta o edición y buscá **Configuración de validación de identidad**. Los campos se guardan en `Tenant.custom.identityValidation`. La URL y la referencia del webhook se configuran después del alta, cuando la organización ya tiene un ID. Para editar esa configuración, el backend exige `tenant:update` y limita los cambios al tenant activo. La edición sin tenant activo requiere además `tenant:manage`.
 
 | Campo | Significado | Valor predeterminado |
 | --- | --- | --- |

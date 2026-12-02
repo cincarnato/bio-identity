@@ -8,6 +8,7 @@ import {setupAuth} from "./setup/SetupAuth";
 import setupSetting from "./setup/SetupSetting";
 import SetupEntities from "./setup/SetupEntities";
 import setupButtons from "./setup/SetupButtons";
+import setupCustomIdentity from "./setup/SetupCustomIdentity";
 
 async function bootstrap() {
   //Setup App
@@ -29,7 +30,7 @@ async function bootstrap() {
   setupButtons()
 
   //Setup Custom Identity Cruds
-  //setupCustomIdentity()
+  setupCustomIdentity()
 
   //Setup Router, I18n and Vuetify
   app

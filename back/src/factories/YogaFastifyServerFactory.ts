@@ -5,7 +5,6 @@ import {
     apiKeyMiddleware,
     UserRoutes,
     RoleRoutes,
-    TenantRoutes,
     UserApiKeyRoutes,
     UserSessionRoutes,
     UserLoginFailRoutes
@@ -19,6 +18,7 @@ import {DashboardRoutes} from "@drax/dashboard-back";
 import {AuditRoutes} from "@drax/audit-back";
 import {RecoveryFastifyRoutes} from "@drax/recovery-back";
 import {HealthRoutes} from "../modules/base/routes/HealthRoutes.js"
+import {BioTenantRoutes} from "../modules/bio/routes/BioTenantRoutes.js";
 
 
 function YogaFastifyServerFactory(rootDir:string) {
@@ -34,7 +34,7 @@ function YogaFastifyServerFactory(rootDir:string) {
     server.fastifyRegister(SettingRoutes)
     server.fastifyRegister(UserRoutes)
     server.fastifyRegister(RoleRoutes)
-    server.fastifyRegister(TenantRoutes)
+    server.fastifyRegister(BioTenantRoutes)
     server.fastifyRegister(UserApiKeyRoutes)
     server.fastifyRegister(UserSessionRoutes)
     server.fastifyRegister(UserLoginFailRoutes)

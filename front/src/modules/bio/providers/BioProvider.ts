@@ -54,16 +54,6 @@ interface BioAttemptRecord extends BioAttempt {
   tenant: BioTenant
   identityValidation: {_id: string; transactionId: string}
 }
-export interface BioSettings {
-  enabled: boolean
-  publicValidationEnabled: boolean
-  retryIntervalSeconds: number
-  retryTimeoutSeconds: number
-  webhookUrl?: string | null
-  webhookSecretRef?: string | null
-  webhookRetryIntervalSeconds: number
-  webhookRetryTimeoutSeconds: number
-}
 interface BioPage<T> { items: T[]; total: number }
 
 const publicPath = '/api/public/identity-validations'
@@ -94,7 +84,4 @@ export const bioProvider = {
   listAttempts: async (page: number, limit: number) => await http().get('/api/validation-attempts', {
     params: {page: String(page), limit: String(limit)},
   }) as BioPage<BioAttemptRecord>,
-  settings: async (id: string) => await http().get('/api/tenants/' + id + '/identity-validation') as BioSettings,
-  saveSettings: async (id: string, input: BioSettings) =>
-    await http().put('/api/tenants/' + id + '/identity-validation', input) as BioSettings,
 }

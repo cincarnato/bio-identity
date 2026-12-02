@@ -8,9 +8,7 @@ import {RecoveryRoutes} from "@drax/recovery-vue";
 
 
 const draxRoutes = [
-  ...IdentityRoutes.map(route => route.name === 'CrudTenant'
-    ? {...route, component: () => import('../modules/bio/pages/BioTenantAdminPage.vue')}
-    : route),
+  ...IdentityRoutes,
   ...SettingRoutes,
   ...DashboardCrudRoute,
   ...AuditRoutes,
