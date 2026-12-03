@@ -3,7 +3,6 @@
 import {IdentityLogin} from "@drax/identity-vue";
 import {useRouter} from "vue-router";
 import isoLogoTipo from '@/assets/IsoLogoTipo.png'
-import GoogleLogin from "@/modules/google/components/GoogleLogin.vue";
 
 defineProps<{identityEntry?: boolean}>()
 
@@ -32,11 +31,7 @@ function onLoginSuccess(){
         />
 
 
-        <IdentityLogin @loginSuccess="onLoginSuccess" recovery register />
-
-        <div v-if="!identityEntry" class="d-flex justify-center mt-4 mb-2">
-          <google-login @loginSuccess="onLoginSuccess"></google-login>
-        </div>
+        <IdentityLogin @loginSuccess="onLoginSuccess" recovery :register="identityEntry" />
 
         <div class="d-flex justify-center">
           <dark-mode></dark-mode>
