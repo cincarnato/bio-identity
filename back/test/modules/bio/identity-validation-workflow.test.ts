@@ -8,6 +8,7 @@ import {FilePermissions, FileRoutes, FileServiceFactory} from '@drax/media-back'
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {installHttpErrorLogging, withErrorCause} from '../../../src/utils/ErrorLogging.js';
 import {IdentityValidationModel} from '../../../src/modules/bio/models/IdentityValidationModel.js';
+import {TenantWebhookKeyModel} from '../../../src/modules/bio/models/TenantWebhookKeyModel.js';
 import {ValidationAttemptModel} from '../../../src/modules/bio/models/ValidationAttemptModel.js';
 import {RenaperProvider, RenaperError, type FacialValidationResult} from '../../../src/modules/bio/provider/RenaperProvider.js';
 import IdentityValidationMongoRepository from '../../../src/modules/bio/repository/mongo/IdentityValidationMongoRepository.js';
@@ -588,10 +589,69 @@ describe('Bio validation workflow', () => {
         expect(updateOther.statusCode, updateOther.body).toBe(200);
         expect(updateOther.json()).toMatchObject({custom: {preserve: true, newSetting: true, identityValidation: config}});
 
+        const {webhookSecretRef, ...formConfig} = config;
+        const withoutReference = await attempt(formConfig, headers);
+        expect(withoutReference.statusCode, withoutReference.body).toBe(200);
+        expect(withoutReference.json()).toMatchObject({custom: {identityValidation: {webhookSecretRef}}});
+
         const clear = await attempt({...config, webhookUrl: '', webhookSecretRef: ' '}, headers);
         expect(clear.statusCode, clear.body).toBe(200);
         expect(clear.json()).toMatchObject({custom: {identityValidation: {webhookUrl: null, webhookSecretRef: null}}});
     });
+    it('generates and rotates a scoped webhook key without exposing it in tenant settings', async () => {
+        const organization = await TenantModel.create({name: 'Organización con clave administrada'});
+        const tenantId = organization._id.toString();
+        const headers = {'x-test-tenant': tenantId};
+        const tenantUrl = '/api/tenants/' + tenantId;
+        const url = tenantUrl + '/identity-validation/webhook-key';
+        const webhookUrl = 'https://receiver.company.org/bio';
+
+        const updated = await server.inject({method: 'PUT', url: tenantUrl, headers, payload: {
+            name: organization.name, custom: {identityValidation: {enabled: true, webhookUrl}},
+        }});
+        expect(updated.statusCode, updated.body).toBe(200);
+        expect((await server.inject({url, headers})).json()).toEqual({configured: false, version: null});
+        const generate = (version: string | null, scope = headers) =>
+            server.inject({method: 'POST', url, headers: scope, payload: {version}});
+        expect((await generate(null, {'x-test-tenant': other})).statusCode).toBe(404);
+
+        const results = await Promise.all([generate(null), generate(null)]);
+        expect(results.map(result => result.statusCode).sort()).toEqual([200, 409]);
+        const success = results.find(result => result.statusCode === 200)!;
+        const first = success.json();
+        expect(success.headers['cache-control']).toBe('no-store');
+        expect(first.secret).toMatch(/^[a-f0-9]{64}$/);
+        expect((await server.inject({url, headers})).json()).toEqual({configured: true, version: first.version});
+        const stored = await TenantWebhookKeyModel.findById(tenantId).lean();
+        expect(stored?.encryptedKey).toBeTruthy();
+        expect(stored?.encryptedKey).not.toContain(first.secret);
+        for (const settingsUrl of [tenantUrl, tenantUrl + '/identity-validation', '/api/tenants']) {
+            const response = await server.inject({url: settingsUrl, headers});
+            expect(response.statusCode).toBe(200);
+            expect(response.body).not.toContain(first.secret);
+            expect(response.body).not.toContain(stored!.encryptedKey);
+        }
+
+        vi.spyOn(RenaperProvider.prototype, 'validateFacial').mockResolvedValue(matchingPhoto);
+        const timeline = scoped();
+        const created = await timeline.service().submit(tenantId, 'API', input);
+        expect(created.webhookStatus).toBe('PENDING');
+        const rotation = await generate(first.version);
+        expect(rotation.statusCode).toBe(200);
+        const next = rotation.json();
+        expect(next.secret).not.toBe(first.secret);
+        expect((await generate(first.version)).statusCode).toBe(409);
+        const receiver = vi.fn<typeof import('../../../src/modules/bio/services/IdentityValidationWebhookService.js').deliverWebhook>()
+            .mockResolvedValue({status: 204});
+        const worker = new IdentityValidationWebhookService(repository, receiver, timeline.clock);
+        await worker.process({tenant: tenantId, transactionId: created.transactionId});
+        expect(receiver).toHaveBeenCalledOnce();
+        const [target, body, signatureHeaders] = receiver.mock.calls[0];
+        expect(target.href).toBe(webhookUrl);
+        const signature = 'sha256=' + signWebhook(next.secret, signatureHeaders['x-bio-timestamp'], body);
+        expect(signatureHeaders['x-bio-signature']).toBe(signature);
+    });
+
     it('limits public traffic per client and supplies a retry delay', async () => {
         let code = 0;
         for (let i = 0; i < 31; i++) {

@@ -10,7 +10,9 @@ import BioFileCrudPage from '@/modules/bio/pages/BioFileCrudPage.vue'
 
 const identityRoutes = IdentityRoutes.map(route => route.name === 'IdentityLogin'
   ? {...route, component: LoginPage, props: {identityEntry: true}}
-  : route)
+  : route.name === 'CrudTenant'
+    ? {...route, component: () => import('@/modules/base/pages/tenant/BioTenantCrudPage.vue')}
+    : route)
 
 const mediaRoutes = MediaRoutes.map(route => route.name === 'FileCrudPage'
   ? {...route, component: BioFileCrudPage}

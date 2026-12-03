@@ -2,6 +2,8 @@ import {BadRequestError, ForbiddenError, NotFoundError} from '@drax/common-back'
 import {TenantPermissions, TenantServiceFactory} from '@drax/identity-back';
 import type {IRbac, ITenant} from '@drax/identity-share';
 import {reportError, withErrorCause} from '../../../utils/ErrorLogging.js';
+import TenantWebhookKeyServiceFactory from '../factory/services/TenantWebhookKeyServiceFactory.js';
+import type {IIdentityValidationTenantConfig} from '../interfaces/IIdentityValidationTenantConfig.js';
 import {webhookUrl} from '../webhook/WebhookUrl.js';
 import {IdentityValidationTenantConfigSchema, IdentityValidationTenantCustomSchema} from '../schemas/IdentityValidationTenantConfigSchema.js';
 
@@ -57,7 +59,7 @@ export async function getTenantValidationConfig(rbac: IRbac, id: string) {
     return readTenantValidationConfig(await authorizedTenant(rbac, id, TenantPermissions.View));
 }
 
-export function webhookSecret(tenant: string, ref?: string | null) {
+function legacyWebhookSecret(tenant: string, ref?: string | null) {
     const prefix = 'BIO_WEBHOOK_SECRET_' + tenant.toUpperCase();
     if (ref && (ref === prefix || ref.startsWith(prefix + '_'))) {
         const secret = process.env[ref];
@@ -65,15 +67,39 @@ export function webhookSecret(tenant: string, ref?: string | null) {
     }
 }
 
+export async function hasWebhookSecret(tenant: string, config: IIdentityValidationTenantConfig) {
+    return !!config.webhookSecretRef || !!await TenantWebhookKeyServiceFactory().version(tenant);
+}
+
+export async function webhookSecret(tenant: string, config: IIdentityValidationTenantConfig) {
+    return await TenantWebhookKeyServiceFactory().secret(tenant) ?? legacyWebhookSecret(tenant, config.webhookSecretRef);
+}
+
+export async function getTenantWebhookKeyStatus(rbac: IRbac, id: string) {
+    const tenant = await authorizedTenant(rbac, id, TenantPermissions.Update);
+    const config = readTenantValidationConfig(tenant);
+    const version = await TenantWebhookKeyServiceFactory().version(id);
+    return {version, configured: !!version || !!legacyWebhookSecret(id, config.webhookSecretRef)};
+}
+
+export async function generateTenantWebhookKey(rbac: IRbac, id: string, expectedVersion: string | null) {
+    await authorizedTenant(rbac, id, TenantPermissions.Update);
+    return TenantWebhookKeyServiceFactory().generate(id, expectedVersion);
+}
+
 export function validateWebhookUrl(url: string) {
     try { return webhookUrl(url).href; }
     catch (cause) { throw withErrorCause(new BadRequestError('El webhook requiere una URL HTTPS pública'), cause); }
 }
 
-export function validateTenantValidationConfig(data: unknown, tenantId?: string) {
+export function validateTenantValidationConfig(data: unknown, tenantId?: string, currentRef?: string | null) {
     const optionalText = (value: unknown) => typeof value === 'string' ? value.trim() || null : value;
     const config = data && typeof data === 'object' && !Array.isArray(data)
-        ? {...data, webhookUrl: optionalText(data['webhookUrl']), webhookSecretRef: optionalText(data['webhookSecretRef'])}
+        ? {
+            ...data,
+            webhookUrl: optionalText(data['webhookUrl']),
+            webhookSecretRef: data['webhookSecretRef'] === undefined ? currentRef : optionalText(data['webhookSecretRef']),
+        }
         : data;
     const parsed = IdentityValidationTenantConfigSchema.safeParse(config);
     if (!parsed.success) throw withErrorCause(new BadRequestError('Configuración de validación inválida'), parsed.error);
@@ -81,15 +107,16 @@ export function validateTenantValidationConfig(data: unknown, tenantId?: string)
         throw new BadRequestError('Guardá el tenant antes de configurar el webhook');
     }
     if (parsed.data.webhookUrl) validateWebhookUrl(parsed.data.webhookUrl);
-    if (parsed.data.webhookUrl || parsed.data.webhookSecretRef) {
-        if (!webhookSecret(tenantId, parsed.data.webhookSecretRef)) throw new BadRequestError('Referencia de firma inválida para el tenant');
+    const ref = parsed.data.webhookSecretRef;
+    if (ref && ref !== currentRef && !legacyWebhookSecret(tenantId, ref)) {
+        throw new BadRequestError('Referencia de firma inválida para el tenant');
     }
     return parsed.data;
 }
 
 export async function prepareTenantValidationUpdate(rbac: IRbac, id: string, data: unknown) {
     const tenant = await authorizedTenant(rbac, id, TenantPermissions.Update);
-    const config = validateTenantValidationConfig(data, id);
+    const config = validateTenantValidationConfig(data, id, readTenantValidationConfig(tenant).webhookSecretRef);
     const update = tenant.custom === null ? {custom: {identityValidation: config}} : {'custom.identityValidation': config};
     return {config, update};
 }

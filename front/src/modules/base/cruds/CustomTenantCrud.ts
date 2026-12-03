@@ -9,14 +9,13 @@ const settings = [
   {name: 'retryIntervalSeconds', type: 'number', default: 300, label: 'bio.fields.retryIntervalSeconds'},
   {name: 'retryTimeoutSeconds', type: 'number', default: 86400, label: 'bio.fields.retryTimeoutSeconds'},
   {name: 'webhookUrl', type: 'string', default: null, label: 'bio.webhookUrl'},
-  {name: 'webhookSecretRef', type: 'string', default: null, label: 'bio.secretRef'},
   {name: 'webhookRetryIntervalSeconds', type: 'number', default: 300, label: 'bio.fields.webhookRetryIntervalSeconds'},
   {name: 'webhookRetryTimeoutSeconds', type: 'number', default: 86400, label: 'bio.fields.webhookRetryTimeoutSeconds'},
 ] satisfies IEntityCrudField[]
 
 function settingsField(isCreate = false): IEntityCrudField {
   const {t} = i18n.global
-  const fields = isCreate ? settings.filter(({name}) => !['webhookUrl', 'webhookSecretRef'].includes(name)) : settings
+  const fields = isCreate ? settings.filter(({name}) => name !== 'webhookUrl') : settings
   return {
     name: 'custom',
     label: t('bio.tenantCustom'),
@@ -30,7 +29,6 @@ function settingsField(isCreate = false): IEntityCrudField {
       objectFields: fields.map(field => ({
         ...field,
         label: t(field.label),
-        ...(field.name === 'webhookSecretRef' ? {hint: t('bio.secretHelp'), persistentHint: true} : {}),
       })),
     }],
   }

@@ -12,7 +12,7 @@ import type {Scope, Submission} from '../repository/mongo/IdentityValidationMong
 import {IdentityValidationCreateSchema, IdentityValidationSchema, IdentityValidationUpdateSchema, ValidationInputSchema} from '../schemas/IdentityValidationSchema.js';
 import {decodePhoto, decryptBio, documentKey, encryptBio, issueInvitationToken} from '../storage/IdentityValidationPrivacy.js';
 import {readPhoto, removePhoto, storePhoto} from '../storage/IdentityValidationPhoto.js';
-import {assertTenantValidation, tenantValidationConfig, validateWebhookUrl, webhookSecret} from './IdentityValidationTenantService.js';
+import {assertTenantValidation, hasWebhookSecret, tenantValidationConfig, validateWebhookUrl, webhookSecret} from './IdentityValidationTenantService.js';
 import type {IIdentityValidationTenantConfig} from '../interfaces/IIdentityValidationTenantConfig.js';
 
 const documentNumberSchema = z.string().regex(/^\d{1,32}$/);
@@ -62,17 +62,18 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
     async createInvitation(tenant: string, destination?: string) {
         const config = await assertTenantValidation(tenant, 'API');
         const webhookUrl = destination && validateWebhookUrl(destination);
-        if (webhookUrl && !webhookSecret(tenant, config.webhookSecretRef)) {
+        if (webhookUrl && !await webhookSecret(tenant, config)) {
             throw new BadRequestError('Configurá el secreto de firma del tenant para usar un webhook personalizado');
         }
 
+        const notify = webhookUrl || (config.webhookUrl && await hasWebhookSecret(tenant, config));
         const transactionId = randomUUID();
         const createdAt = this.clock();
         const expiresAt = new Date(createdAt.getTime() + bioConfig().BIO_INVITATION_TTL_SECONDS * 1000);
         const token = issueInvitationToken(transactionId, expiresAt, tenant);
         const transaction = await this.validations.insertInvitation({
             tenant, transactionId, createdAt, expiresAt, webhookUrl,
-            webhookStatus: (webhookUrl || config.webhookUrl) && config.webhookSecretRef ? 'WAITING_RESULT' : 'NOT_REQUIRED',
+            webhookStatus: notify ? 'WAITING_RESULT' : 'NOT_REQUIRED',
         });
         event(transactionId, 'invitation_created');
         return {transaction, token};
@@ -105,14 +106,14 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         const scope = {tenant, transactionId};
         const protectedInput = encryptBio(Buffer.from(JSON.stringify(input)), 'input:' + transactionId).toString('base64');
         const indexedDocument = documentKey(tenant, input.documentNumber);
+        const notify = (invitation?.webhookUrl ?? config.webhookUrl) && await hasWebhookSecret(tenant, config);
         const photoRef = await storePhoto(photo, transactionId, tenant);
         const submittedAt = this.clock();
         const submission: Submission = {
             protectedInput, photoRef, documentKey: indexedDocument,
             nextAttemptAt: submittedAt,
             expiresAt: new Date(submittedAt.getTime() + config.retryTimeoutSeconds * 1000),
-            webhookStatus: (invitation?.webhookUrl ?? config.webhookUrl) && config.webhookSecretRef
-                ? 'WAITING_RESULT' : 'NOT_REQUIRED',
+            webhookStatus: notify ? 'WAITING_RESULT' : 'NOT_REQUIRED',
         };
 
         let accepted = true;
@@ -319,7 +320,7 @@ class IdentityValidationService extends AbstractService<IIdentityValidation, IId
         attemptCompletion?: IIdentityValidation['attemptCompletion'],
     ) {
         const completedAt = this.clock();
-        const webhook = (destination ?? config.webhookUrl) && config.webhookSecretRef;
+        const webhook = (destination ?? config.webhookUrl) && await hasWebhookSecret(scope.tenant, config);
         const saved = await this.validations.finish(scope, token, completedAt, {
             status, result, completedAt, attemptCompletion, webhookStatus: webhook ? 'PENDING' : 'NOT_REQUIRED',
             webhookNextAttemptAt: webhook ? completedAt : undefined,

@@ -64,6 +64,10 @@ interface BioAttemptRecord extends BioAttempt {
 interface BioPage<T> { items: T[]; total: number }
 interface BioMetrics {byStatus: Partial<Record<BioStatus, number>>}
 
+export interface BioWebhookKeyStatus {configured: boolean; version: string | null}
+
+const webhookKeyPath = (id: string) => '/api/tenants/' + encodeURIComponent(id) + '/identity-validation/webhook-key'
+
 const publicPath = '/api/public/identity-validations'
 const integration = '/api/identity-validations'
 const backoffice = '/api/bio/backoffice/validations'
@@ -79,6 +83,9 @@ async function publicRequest<T>(path: string, options: RequestInit = {}, token?:
 }
 
 export const bioProvider = {
+  webhookKeyStatus: async (tenantId: string) => await http().get(webhookKeyPath(tenantId)) as BioWebhookKeyStatus,
+  generateWebhookKey: async (tenantId: string, version: string | null) =>
+    await http().post(webhookKeyPath(tenantId), {version}) as BioWebhookKeyStatus & {secret: string},
   tenants: (page: number) => publicRequest<BioTenant[]>(publicPath + '/tenants?page=' + page),
   tenant: (id: string) => publicRequest<BioTenant>(publicPath + '/tenants/' + encodeURIComponent(id)),
   submit: (tenantId: string, input: BioInput, foto: string) => publicRequest<PublicValidation>(publicPath, {

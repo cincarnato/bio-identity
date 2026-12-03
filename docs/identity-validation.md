@@ -13,11 +13,14 @@ En **Tenants**, dentro de la administración, abrí el formulario de alta o edic
 | `retryIntervalSeconds` | Intervalo mínimo entre intentos RENAPER | 300 s |
 | `retryTimeoutSeconds` | Plazo total desde la recepción de los datos | 86 400 s |
 | `webhookUrl` | Destino HTTPS de la notificación | vacío |
-| `webhookSecretRef` | Nombre de variable con el secreto de firma | vacío |
 | `webhookRetryIntervalSeconds` | Intervalo entre intentos de entrega | 300 s |
 | `webhookRetryTimeoutSeconds` | Plazo de entrega desde el estado terminal | 86 400 s |
 
-Usá una variable `BIO_WEBHOOK_SECRET_<ID_DEL_TENANT_EN_MAYÚSCULAS>` con al menos 32 bytes, inyectada por el gestor de secretos del despliegue. Para rotación podés usar un sufijo, por ejemplo `_V2`. Guardá el nombre de la variable en el formulario. Los workers consultan la configuración vigente al procesar y entregar. Deshabilitar una organización deja sus transacciones pendientes en espera hasta su reactivación o expiración. Los plazos ya persistidos conservan su valor.
+Para enviar webhooks, editá el tenant, guardá la URL HTTPS y abrí **Clave de firma del webhook** desde la barra de edición. Generá la clave y copiala al receptor. Se muestra una sola vez. El backend la genera con 32 bytes aleatorios, la presenta como 64 caracteres hexadecimales y la guarda cifrada en MongoDB con una subclave derivada de `BIO_DATA_KEY`. Cada despliegue necesita su `BIO_DATA_KEY` habitual y el alta de tenants no requiere agregar variables.
+
+Si el tenant ya usa `webhookSecretRef` como referencia a una variable de entorno, seguirá firmando con esa clave hasta que generes una desde el ABM. Al rotar, la clave nueva se usa en los próximos intentos de envío. Coordiná el cambio con el receptor para seguir verificando las firmas.
+
+Los workers consultan la configuración vigente al procesar y entregar. Deshabilitar una organización deja sus transacciones pendientes en espera hasta su reactivación o expiración. Los plazos ya persistidos conservan su valor.
 
 ## API
 
@@ -113,7 +116,7 @@ El worker usa actualizaciones atómicas de MongoDB con tokens de bloqueo. La dur
 
 Cuando el tenant tiene un webhook configurado al alcanzar un estado terminal, se encola una notificación para operaciones API y WEB, incluidas las resueltas inmediatamente. Los eventos son `identity.validation.completed`, `identity.validation.failed` e `identity.validation.expired`.
 
-En una invitación, `webhookUrl` reemplaza el destino general para esa transacción. El destino personalizado usa el secreto de firma, los intervalos y el plazo de entrega del tenant. Podés configurar solo `webhookSecretRef` si vas a usar destinos personalizados en todas las transacciones. Si omitís `webhookUrl` al crear la invitación, se usa el destino general vigente. Las invitaciones que vencen sin recibir datos también emiten un evento `expired` cuando tienen destino configurado.
+En una invitación, `webhookUrl` reemplaza el destino general para esa transacción. El destino personalizado usa el secreto de firma, los intervalos y el plazo de entrega del tenant. Si todas las transacciones usan destinos personalizados, podés generar la clave y dejar vacía la URL general. Si omitís `webhookUrl` al crear la invitación, se usa el destino general vigente. Las invitaciones que vencen sin recibir datos también emiten un evento `expired` cuando tienen destino configurado.
 
 ```json
 {
@@ -131,7 +134,7 @@ El receptor debe conservar los bytes originales del body para verificar la firma
 
 1. Leé `X-Bio-Timestamp` como segundos Unix y verificá su antigüedad. Una tolerancia de cinco minutos es un punto de partida.
 2. Concatená el timestamp ASCII, un punto ASCII y los bytes UTF-8 exactos del body recibido.
-3. Calculá HMAC-SHA256 con el secreto UTF-8 de la organización. Convertí el resultado a hexadecimal y comparalo en tiempo constante con `X-Bio-Signature`, cuyo formato es `sha256=<hex>`.
+3. Calculá HMAC-SHA256 con el secreto UTF-8 de la organización. Usá los caracteres de la clave tal como se copiaron del ABM. Convertí el resultado a hexadecimal y comparalo en tiempo constante con `X-Bio-Signature`, cuyo formato es `sha256=<hex>`.
 4. Guardá `eventId` como clave de deduplicación después de verificar la firma. El encabezado `X-Bio-Event-Id` repite el identificador del body. Cada entrega tiene su propio timestamp y firma. El identificador permanece estable.
 
 Una respuesta `2xx` confirma la entrega. Los fallos de red, `408`, `425`, `429` y errores `5xx` permiten reintentos hasta el vencimiento. Las demás respuestas se consideran definitivas. El receptor debe admitir entregas duplicadas cuando una confirmación se pierde. La entrega se coordina aparte de RENAPER.

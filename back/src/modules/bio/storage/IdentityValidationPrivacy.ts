@@ -1,4 +1,4 @@
-import {createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
+import {createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual} from 'node:crypto';
 import {opendir, readFile, stat, unlink} from 'node:fs/promises';
 import {isAbsolute, join, resolve, sep} from 'node:path';
 import {BadRequestError, StoreManager} from '@drax/common-back';
@@ -24,19 +24,39 @@ export function privatePhotoDirectory() {
     return real;
 }
 
-export function encryptBio(value: Buffer, scope: string) {
+function encrypt(value: Buffer, scope: string, key: Buffer) {
     const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', dataKey(), iv);
+    const cipher = createCipheriv('aes-256-gcm', key, iv);
     cipher.setAAD(Buffer.from(scope));
     const encrypted = Buffer.concat([cipher.update(value), cipher.final()]);
     return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
 }
 
-export function decryptBio(value: Buffer, scope: string) {
-    const decipher = createDecipheriv('aes-256-gcm', dataKey(), value.subarray(0, 12));
+function decrypt(value: Buffer, scope: string, key: Buffer) {
+    const decipher = createDecipheriv('aes-256-gcm', key, value.subarray(0, 12));
     decipher.setAAD(Buffer.from(scope));
     decipher.setAuthTag(value.subarray(12, 28));
     return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]);
+}
+
+export function encryptBio(value: Buffer, scope: string) {
+    return encrypt(value, scope, dataKey());
+}
+
+export function decryptBio(value: Buffer, scope: string) {
+    return decrypt(value, scope, dataKey());
+}
+
+function webhookEncryptionKey() {
+    return Buffer.from(hkdfSync('sha256', dataKey(), '', 'bio:webhook-key:v1', 32));
+}
+
+export function encryptWebhookKey(secret: string, tenant: string) {
+    return encrypt(Buffer.from(secret, 'utf8'), 'webhook:' + tenant, webhookEncryptionKey()).toString('base64');
+}
+
+export function decryptWebhookKey(encrypted: string, tenant: string) {
+    return decrypt(Buffer.from(encrypted, 'base64'), 'webhook:' + tenant, webhookEncryptionKey()).toString('utf8');
 }
 
 function mac(scope: string, value: string) {

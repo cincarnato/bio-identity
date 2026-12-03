@@ -4,8 +4,13 @@ import type {FastifyPluginAsync, preHandlerHookHandler} from 'fastify';
 import {z} from 'zod';
 import {MongoIdSchema} from '../schemas/IdentityValidationSchema.js';
 import {IdentityValidationTenantConfigSchema} from '../schemas/IdentityValidationTenantConfigSchema.js';
-import {prepareTenantValidationUpdate, validateTenantValidationConfig} from '../services/IdentityValidationTenantService.js';
-import {json, parse} from './BioHttp.js';
+import {
+    GeneratedTenantWebhookKeySchema, GenerateTenantWebhookKeySchema, TenantWebhookKeyStatusSchema,
+} from '../schemas/TenantWebhookKeySchema.js';
+import {
+    generateTenantWebhookKey, getTenantWebhookKeyStatus, prepareTenantValidationUpdate, validateTenantValidationConfig,
+} from '../services/IdentityValidationTenantService.js';
+import {installBioErrorHandler, json, parse} from './BioHttp.js';
 
 const configInput = IdentityValidationTenantConfigSchema.extend({
     webhookUrl: z.string().nullish(),
@@ -50,4 +55,29 @@ export const BioTenantRoutes: FastifyPluginAsync = async fastify => {
         options.preHandler = existing ? [...(Array.isArray(existing) ? existing : [existing]), prepare] : prepare;
     });
     await fastify.register(TenantRoutes);
+    await fastify.register(async signingRoutes => {
+        installBioErrorHandler(signingRoutes);
+        const onRequest = async (_request, reply) => { reply.header('cache-control', 'no-store'); };
+        const tags = ['Bio Backoffice'];
+        const signingKey = '/api/tenants/:id/identity-validation/webhook-key';
+        signingRoutes.get(signingKey, {
+            onRequest, schema: {tags, params: json(tenantParams), response: {200: json(TenantWebhookKeyStatusSchema)}},
+        }, async request => getTenantWebhookKeyStatus(request.rbac, parse(tenantParams, request.params).id));
+
+        signingRoutes.post(signingKey, {
+            onRequest, schema: {
+                tags, params: json(tenantParams), body: json(GenerateTenantWebhookKeySchema),
+                response: {
+                    200: json(GeneratedTenantWebhookKeySchema),
+                    409: json(z.object({message: z.string()})),
+                },
+            },
+        }, async (request, reply) => {
+            const {id} = parse(tenantParams, request.params);
+            const {version} = parse(GenerateTenantWebhookKeySchema, request.body);
+            const key = await generateTenantWebhookKey(request.rbac, id, version);
+            if (!key) return reply.code(409).send({message: 'La clave cambió. Volvé a consultar su estado.'});
+            return key;
+        });
+    });
 };

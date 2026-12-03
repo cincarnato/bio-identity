@@ -62,13 +62,14 @@ export class IdentityValidationWebhookService {
         const record = await this.transactions.beginWebhook(scope, now, token, new Date(now.getTime() + timeout + 15_000));
         if (!record) return;
 
-        const secret = webhookSecret(scope.tenant, config.webhookSecretRef);
         const destination = record.webhookUrl ?? config.webhookUrl;
         const context = {module: 'bio', transactionId: scope.transactionId};
+        let secret: string | undefined;
         let status: 'DELIVERED' | 'FAILED' | 'PENDING' = 'FAILED';
         let retryAfter = 0;
-        if (destination && secret) {
-            try {
+        try {
+            secret = destination && await webhookSecret(scope.tenant, config);
+            if (destination && secret) {
                 const url = webhookUrl(destination);
                 const event = 'identity.validation.' + record.status.toLowerCase();
                 const eventId = record.transactionId + ':' + record.status.toLowerCase();
@@ -96,12 +97,12 @@ export class IdentityValidationWebhookService {
                     reportError('Bio webhook rejected', new Error(`Webhook responded with HTTP ${response.status}`), context);
                 }
                 retryAfter = response.retryAfter ?? 0;
-            } catch (error) {
-                reportError('Bio webhook failed', error, context, [destination, secret]);
-                if (!(error instanceof WebhookUrlError)) status = 'PENDING';
+            } else {
+                reportError('Bio webhook failed', new Error('Webhook URL or signing secret is missing or invalid'), context);
             }
-        } else {
-            reportError('Bio webhook failed', new Error('Webhook URL or signing secret is missing or invalid'), context);
+        } catch (error) {
+            reportError('Bio webhook failed', error, context, [destination, secret]);
+            if (!(error instanceof WebhookUrlError)) status = 'PENDING';
         }
 
         const finishedAt = this.clock();
